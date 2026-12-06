@@ -4,6 +4,7 @@ import {
   XCircle,
   Loader2,
   Calendar,
+  MapPin,
 } from 'lucide-react'
 import { LeaveTypeBadge } from './LeaveTypeBadge'
 import { DssAdvisoryCard } from './DssAdvisoryCard'
@@ -29,6 +30,7 @@ interface DecisionDialogProps {
   action: 'APPROVE' | 'REJECT' | null
   isOpen: boolean
   isProcessing: boolean
+  barangayName?: string | null
   onClose: () => void
   onConfirm: (
     applicationId: number,
@@ -41,6 +43,7 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
   action,
   isOpen,
   isProcessing,
+  barangayName,
   onClose,
   onConfirm,
 }) => {
@@ -148,11 +151,19 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
               <span className="font-bold text-teal-900">{workingDays} day(s)</span>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 text-slate-600">
-            <Calendar className="h-3.5 w-3.5 text-slate-400" />
-            <span>
-              {application.start_date} to {application.end_date}
-            </span>
+          <div className="flex items-center justify-between gap-2 text-slate-600">
+            <div className="flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5 text-slate-400" />
+              <span>
+                {application.start_date} to {application.end_date}
+              </span>
+            </div>
+            {barangayName && (
+              <div className="inline-flex items-center gap-1 text-2xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
+                <MapPin className="h-3 w-3" />
+                {barangayName}
+              </div>
+            )}
           </div>
         </div>
 

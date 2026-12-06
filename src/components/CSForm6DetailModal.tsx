@@ -9,6 +9,7 @@ import {
   XCircle,
   Clock,
   FileCheck,
+  MapPin,
 } from 'lucide-react'
 import { LeaveTypeBadge } from './LeaveTypeBadge'
 import { DssBadge } from './DssBadge'
@@ -22,6 +23,7 @@ interface CSForm6DetailModalProps {
   application: LeaveApplication | null
   isOpen: boolean
   onClose: () => void
+  barangayName?: string | null
   officeName?: string
   hrmoName?: string
   hrmoTitle?: string
@@ -33,6 +35,7 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
   application,
   isOpen,
   onClose,
+  barangayName,
   officeName = 'Office of the Municipal Health',
   hrmoName = 'Catherine C. Gatchalian',
   hrmoTitle = 'MGDH I - HRMO',
@@ -173,6 +176,18 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
                 </span>
               </div>
             </div>
+
+            {barangayName && (
+              <div className="flex flex-col justify-end gap-1.5 sm:col-span-2">
+                <span className="block text-xs uppercase font-bold text-slate-500 tracking-wide whitespace-nowrap">
+                  Assigned Barangay
+                </span>
+                <div className="h-10 px-3 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold text-xs flex items-center gap-2 overflow-hidden shadow-2xs">
+                  <MapPin className="h-4 w-4 text-teal-600 shrink-0" />
+                  <span className="truncate">{barangayName}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Section 6: Details of Application */}

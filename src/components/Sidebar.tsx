@@ -6,6 +6,7 @@ import {
   CalendarCheck,
   ClipboardList,
   Users,
+  MapPin,
   UserCog,
   FileText,
   LogOut,
@@ -209,6 +210,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
           label: 'Personnel Directory',
           to: '/admin/personnel',
           icon: Users,
+        },
+        {
+          label: 'Personnel by Barangay',
+          to: '/admin/personnel-by-barangay',
+          icon: MapPin,
         },
         {
           label: 'User Management',

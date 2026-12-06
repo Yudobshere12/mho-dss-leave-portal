@@ -27,6 +27,7 @@ import { LeaveMonitorHubSkeleton } from './LeaveMonitorHubSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import { FALLBACK_LEAVE_TYPES, type LeaveTypeRecord, getLeaveTypeTheme } from '../../lib/leaveTypes'
 import { useSystemSettings } from '../../lib/systemSettings'
+import { useBarangays } from '../../lib/barangays'
 import { toDateString } from '../../utils/calendarUtils'
 import type { Database } from '../../types/database.types'
 
@@ -35,6 +36,7 @@ type LeaveApplication = Database['public']['Tables']['leave_applications']['Row'
 export const LeaveMonitorHub: React.FC = () => {
   const { currentUser, availableProfiles } = useDevRole()
   const { settings } = useSystemSettings()
+  const { barangays } = useBarangays()
 
   const isStaff = currentUser.role === 'STAFF'
   const canAccessCalendar = currentUser.role === 'MHO_ADMIN' || currentUser.role === 'MHO_HEAD'
@@ -485,6 +487,12 @@ export const LeaveMonitorHub: React.FC = () => {
         application={viewDetailsApp}
         isOpen={Boolean(viewDetailsApp)}
         onClose={() => setViewDetailsApp(null)}
+        barangayName={(() => {
+          if (!viewDetailsApp?.user_id) return null
+          const prof = availableProfiles.find((p) => p.id === viewDetailsApp.user_id)
+          if (!prof?.barangay_id) return null
+          return barangays.find((b) => b.id === prof.barangay_id)?.name || null
+        })()}
         officeName={settings.office_name}
         hrmoName={settings.hrmo_name}
         hrmoTitle={settings.hrmo_title}

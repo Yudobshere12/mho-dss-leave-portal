@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { useDevRole } from '../../context/DevRoleContext'
 import { supabase } from '../../lib/supabase'
+import { useBarangays, EMPLOYMENT_STATUS_OPTIONS } from '../../lib/barangays'
 import { PageHeader } from '../../components/PageHeader'
 import { LoadingState } from '../../components/LoadingState'
 import { EmptyState } from '../../components/EmptyState'
@@ -29,6 +30,7 @@ type Profile = Database['public']['Tables']['profiles']['Row']
 export const UserManagementScreen: React.FC = () => {
   const { user: authUser, role: authRole } = useAuth()
   const { currentUser } = useDevRole()
+  const { barangays } = useBarangays()
 
   // Component-level Guard: MHO_ADMIN only
   const activeRole = authRole || currentUser.role
@@ -61,6 +63,9 @@ export const UserManagementScreen: React.FC = () => {
   const [role, setRole] = useState<UserRole>('STAFF')
   const [status, setStatus] = useState<UserStatus>('approved')
   const [position, setPosition] = useState('')
+  const [barangayId, setBarangayId] = useState('')
+  const [employmentStatus, setEmploymentStatus] = useState('Permanent')
+  const [contactNumber, setContactNumber] = useState('')
   const [monthlySalary, setMonthlySalary] = useState<number | ''>('')
   const [vacationCredits, setVacationCredits] = useState<number>(15.0)
   const [sickCredits, setSickCredits] = useState<number>(15.0)
@@ -193,6 +198,9 @@ export const UserManagementScreen: React.FC = () => {
     setRole(p.role)
     setStatus(p.status)
     setPosition(p.position || '')
+    setBarangayId(p.barangay_id || '')
+    setEmploymentStatus(p.employment_status || 'Permanent')
+    setContactNumber(p.contact_number || '')
     setMonthlySalary('')
     setVacationCredits(p.vacation_credits ?? 15.0)
     setSickCredits(p.sick_credits ?? 15.0)
@@ -248,6 +256,9 @@ export const UserManagementScreen: React.FC = () => {
         role,
         status,
         position: position.trim() || null,
+        barangay_id: barangayId || null,
+        employment_status: employmentStatus || 'Permanent',
+        contact_number: contactNumber.trim() || null,
         vacation_credits: Number(vacationCredits),
         sick_credits: Number(sickCredits),
         emergency_credits: Number(emergencyCredits),
@@ -805,6 +816,50 @@ export const UserManagementScreen: React.FC = () => {
                     />
                   </div>
                 )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Assigned Barangay</label>
+                  <select
+                    value={barangayId}
+                    onChange={(e) => setBarangayId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  >
+                    <option value="">Unassigned / Central MHO</option>
+                    {barangays.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Employment Status</label>
+                  <select
+                    value={employmentStatus}
+                    onChange={(e) => setEmploymentStatus(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  >
+                    {EMPLOYMENT_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Contact Number</label>
+                  <input
+                    type="text"
+                    value={contactNumber}
+                    onChange={(e) => setContactNumber(e.target.value)}
+                    placeholder="0917-123-4567"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  />
+                </div>
               </div>
 
               {/* Leave Credits Calibration Box */}

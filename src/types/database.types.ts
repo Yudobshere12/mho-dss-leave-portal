@@ -59,6 +59,9 @@ export interface Database {
           reviewed_at?: string | null
           avatar_url?: string | null
           position: string | null
+          barangay_id?: string | null
+          employment_status?: string
+          contact_number?: string | null
           vacation_credits: number
           sick_credits: number
           emergency_credits: number
@@ -76,6 +79,9 @@ export interface Database {
           reviewed_at?: string | null
           avatar_url?: string | null
           position?: string | null
+          barangay_id?: string | null
+          employment_status?: string
+          contact_number?: string | null
           vacation_credits?: number
           sick_credits?: number
           emergency_credits?: number
@@ -93,12 +99,36 @@ export interface Database {
           reviewed_at?: string | null
           avatar_url?: string | null
           position?: string | null
+          barangay_id?: string | null
+          employment_status?: string
+          contact_number?: string | null
           vacation_credits?: number
           sick_credits?: number
           emergency_credits?: number
           is_active?: boolean
           created_at?: string
           updated_at?: string
+        }
+        Relationships: []
+      }
+      barangays: {
+        Row: {
+          id: string
+          name: string
+          municipality: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          name: string
+          municipality?: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          name?: string
+          municipality?: string
+          created_at?: string
         }
         Relationships: []
       }
@@ -457,6 +487,16 @@ export interface Database {
           p_user_id: string
           p_status: UserStatus
           p_role?: UserRole | null
+        }
+        Returns: Database['public']['Tables']['profiles']['Row']
+      }
+      update_personnel_assignment: {
+        Args: {
+          p_user_id: string
+          p_barangay_id?: string | null
+          p_position?: string | null
+          p_employment_status?: string | null
+          p_contact_number?: string | null
         }
         Returns: Database['public']['Tables']['profiles']['Row']
       }

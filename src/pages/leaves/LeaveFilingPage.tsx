@@ -16,11 +16,13 @@ import {
   Banknote,
   Eye,
   EyeOff,
+  MapPin,
 } from 'lucide-react'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { countWorkingDays } from '../../utils/weekday'
+import { useBarangays } from '../../lib/barangays'
 import { PageHeader } from '../../components/PageHeader'
 import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
 import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
@@ -66,6 +68,7 @@ export const LeaveFilingPage: React.FC = () => {
   const { user, loading: authLoading } = useAuth()
   const { currentUser, availableProfiles, isLoading: devRoleLoading } = useDevRole()
   const { settings, isLoading: settingsLoading } = useSystemSettings()
+  const { barangays } = useBarangays()
 
   const [todayDate] = useState<Date>(() => new Date())
   const todayIso = useMemo(() => toIsoDate(todayDate), [todayDate])
@@ -837,6 +840,21 @@ export const LeaveFilingPage: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {/* Assigned Barangay (Read-Only) */}
+              <div className="space-y-1.5">
+                <label className={labelClass}>Assigned Barangay</label>
+                <div className={readOnlyBoxClass}>
+                  <MapPin className="h-4 w-4 text-teal-600 shrink-0" />
+                  <span className="truncate">
+                    {(() => {
+                      const brgyId = effectiveApplicantProfile?.barangay_id
+                      if (!brgyId) return 'Unassigned / Central Office'
+                      return barangays.find((b) => b.id === brgyId)?.name || 'Assigned Station'
+                    })()}
+                  </span>
+                </div>
+              </div>
             </div>
           </section>
 

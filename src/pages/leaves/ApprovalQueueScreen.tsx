@@ -6,10 +6,12 @@ import {
   CheckCircle2,
   XCircle,
   FileText,
+  MapPin,
 } from 'lucide-react'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
+import { useBarangays } from '../../lib/barangays'
 import { DssBadge } from '../../components/DssBadge'
 import { DecisionDialog, type ApprovalPayload, type RejectionPayload } from '../../components/DecisionDialog'
 import { CSForm6DetailModal } from '../../components/CSForm6DetailModal'
@@ -26,9 +28,17 @@ import type { Database } from '../../types/database.types'
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
 
 export const ApprovalQueueScreen: React.FC = () => {
-  const { currentUser } = useDevRole()
+  const { currentUser, availableProfiles } = useDevRole()
   const { refreshProfile } = useAuth()
   const { settings } = useSystemSettings()
+  const { barangays } = useBarangays()
+
+  const getBarangayName = (userId: string | null) => {
+    if (!userId) return null
+    const prof = availableProfiles.find((p) => p.id === userId)
+    if (!prof?.barangay_id) return null
+    return barangays.find((b) => b.id === prof.barangay_id)?.name || null
+  }
 
   const [applications, setApplications] = useState<LeaveApplication[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(true)
@@ -218,6 +228,12 @@ export const ApprovalQueueScreen: React.FC = () => {
                       {app.position_at_filing && (
                         <span className="text-3xs text-slate-500">{app.position_at_filing}</span>
                       )}
+                      {getBarangayName(app.user_id) && (
+                        <span className="inline-flex items-center gap-0.5 text-3xs font-medium text-teal-700 bg-teal-50/70 border border-teal-200 px-1.5 py-0.5 rounded">
+                          <MapPin className="h-2.5 w-2.5" />
+                          {getBarangayName(app.user_id)}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <DssBadge recommendation={app.dss_recommendation} />
@@ -298,6 +314,7 @@ export const ApprovalQueueScreen: React.FC = () => {
         action={decisionAction}
         isOpen={Boolean(selectedApp && decisionAction)}
         isProcessing={isProcessing}
+        barangayName={selectedApp ? getBarangayName(selectedApp.user_id) : null}
         onClose={() => {
           setSelectedApp(null)
           setDecisionAction(null)
@@ -309,6 +326,7 @@ export const ApprovalQueueScreen: React.FC = () => {
         application={detailModalApp}
         isOpen={Boolean(detailModalApp)}
         onClose={() => setDetailModalApp(null)}
+        barangayName={detailModalApp ? getBarangayName(detailModalApp.user_id) : null}
         officeName={settings.office_name}
         hrmoName={settings.hrmo_name}
         hrmoTitle={settings.hrmo_title}
