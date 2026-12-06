@@ -10,11 +10,13 @@ import {
   Clock,
   FileCheck,
   MapPin,
+  Download,
 } from 'lucide-react'
 import { LeaveTypeBadge } from './LeaveTypeBadge'
 import { DssBadge } from './DssBadge'
 import { DssAdvisoryCard } from './DssAdvisoryCard'
 import { parseDssFromColumn } from '../lib/dssPresenter'
+import { downloadCsForm6Pdf } from '../lib/leavePdf'
 import type { Database, CreditsSnapshot } from '../types/database.types'
 
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
@@ -457,7 +459,26 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end">
+        <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() =>
+              downloadCsForm6Pdf({
+                mode: 'filled',
+                application,
+                officeName,
+                hrmoName,
+                hrmoTitle,
+                mhoName,
+                mhoTitle,
+                barangayName,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-full border border-teal-300 bg-teal-50 px-4 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 transition-colors"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download Form (PDF)
+          </button>
           <button
             onClick={onClose}
             className="rounded-full bg-slate-900 px-5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"

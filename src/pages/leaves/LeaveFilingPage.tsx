@@ -17,12 +17,14 @@ import {
   Eye,
   EyeOff,
   MapPin,
+  Download,
 } from 'lucide-react'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { countWorkingDays } from '../../utils/weekday'
 import { useBarangays } from '../../lib/barangays'
+import { downloadCsForm6Pdf } from '../../lib/leavePdf'
 import { PageHeader } from '../../components/PageHeader'
 import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
 import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
@@ -118,6 +120,7 @@ export const LeaveFilingPage: React.FC = () => {
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null)
+  const [lastSubmittedApp, setLastSubmittedApp] = useState<Database['public']['Tables']['leave_applications']['Row'] | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   // Live DSS RPC check state
@@ -538,7 +541,8 @@ export const LeaveFilingPage: React.FC = () => {
         throw new Error(error.message)
       }
 
-      const inserted = data?.[0]
+      const inserted = data?.[0] ?? null
+      setLastSubmittedApp(inserted)
       const controlNum = inserted?.control_number || `Leave-${inserted?.id}`
       setSubmitSuccess(
         `Leave application ${controlNum} successfully filed under CS Form No. 6 and queued for review.`
@@ -590,6 +594,25 @@ export const LeaveFilingPage: React.FC = () => {
     <div className="max-w-4xl mx-auto space-y-6 pb-20">
       <PageHeader
         title={filingMode === 'ON_BEHALF' ? 'On-Behalf Leave Filing' : 'Apply for Leave'}
+        action={
+          <button
+            type="button"
+            onClick={() =>
+              downloadCsForm6Pdf({
+                mode: 'blank',
+                officeName: settings.office_name,
+                hrmoName: settings.hrmo_name,
+                hrmoTitle: settings.hrmo_title,
+                mhoName: settings.mho_name,
+                mhoTitle: settings.mho_title,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download Blank Form
+          </button>
+        }
       />
 
       {/* Mode Switcher: visible to MHO_ADMIN and MHO_HEAD */}
@@ -651,12 +674,34 @@ export const LeaveFilingPage: React.FC = () => {
 
         <form onSubmit={handleSubmit} noValidate className="p-5 md:p-6 space-y-6 text-xs">
           {submitSuccess && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 flex items-start gap-2.5">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold text-sm">Application Filed Successfully</div>
-                <div className="mt-0.5 text-emerald-800">{submitSuccess}</div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-sm">Application Filed Successfully</div>
+                  <div className="mt-0.5 text-emerald-800">{submitSuccess}</div>
+                </div>
               </div>
+              {lastSubmittedApp && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCsForm6Pdf({
+                      mode: 'filled',
+                      application: lastSubmittedApp,
+                      officeName: settings.office_name,
+                      hrmoName: settings.hrmo_name,
+                      hrmoTitle: settings.hrmo_title,
+                      mhoName: settings.mho_name,
+                      mhoTitle: settings.mho_title,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 shrink-0 transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download Form
+                </button>
+              )}
             </div>
           )}
 

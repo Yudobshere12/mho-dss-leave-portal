@@ -26,6 +26,8 @@ import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
 import { ExecutiveDashboardSkeleton } from './ExecutiveDashboardSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import { getLeaveTypeTheme } from '../../lib/leaveTypes'
+import { useSystemSettings } from '../../lib/systemSettings'
+import { downloadCsForm6Pdf } from '../../lib/leavePdf'
 import type { Database } from '../../types/database.types'
 
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
@@ -33,6 +35,7 @@ type LeaveApplication = Database['public']['Tables']['leave_applications']['Row'
 export const ExecutiveDashboard: React.FC = () => {
   const { currentUser, availableProfiles } = useDevRole()
   const { role: authRole, profile: liveProfile, refreshProfile } = useAuth()
+  const { settings } = useSystemSettings()
   const activeRole = authRole || currentUser.role
   const location = useLocation()
 
@@ -495,6 +498,7 @@ export const ExecutiveDashboard: React.FC = () => {
                       <th className="px-4 py-2.5">Days</th>
                       <th className="px-4 py-2.5">Status</th>
                       <th className="px-4 py-2.5">Date Filed</th>
+                      <th className="px-4 py-2.5 text-right">Form 6</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -522,6 +526,26 @@ export const ExecutiveDashboard: React.FC = () => {
                         </td>
                         <td className="px-4 py-2.5 text-slate-500 font-mono text-2xs">
                           {new Date(rf.created_at).toLocaleDateString()}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadCsForm6Pdf({
+                                mode: 'filled',
+                                application: rf,
+                                officeName: settings.office_name,
+                                hrmoName: settings.hrmo_name,
+                                hrmoTitle: settings.hrmo_title,
+                                mhoName: settings.mho_name,
+                                mhoTitle: settings.mho_title,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-2xs font-semibold text-teal-800 hover:bg-teal-100 transition-colors"
+                          >
+                            <Download className="h-3 w-3" />
+                            Download Form
+                          </button>
                         </td>
                       </tr>
                     ))}
