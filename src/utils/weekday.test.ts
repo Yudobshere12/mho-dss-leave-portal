@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { countWeekdays } from './weekday'
+import { countWeekdays, countWorkingDays } from './weekday'
 
 describe('countWeekdays utility', () => {
   it('returns 0 when start date or end date is empty or invalid', () => {
@@ -40,5 +40,10 @@ describe('countWeekdays utility', () => {
   it('correctly handles start on a Saturday and end on a Tuesday', () => {
     // 2026-11-07 (Sat) to 2026-11-10 (Tue) -> Mon + Tue = 2 days
     expect(countWeekdays('2026-11-07', '2026-11-10')).toBe(2)
+  })
+
+  it('excludes holidays that fall on weekdays when provided', () => {
+    // 2026-11-02 (Mon) to 2026-11-06 (Fri) = 5 weekdays, minus Nov 3 (Tue) & Nov 8 (Sun, ignored) = 4
+    expect(countWorkingDays('2026-11-02', '2026-11-06', ['2026-11-03', '2026-11-08'])).toBe(4)
   })
 })

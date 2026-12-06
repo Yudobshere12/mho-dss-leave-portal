@@ -383,7 +383,7 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-950 space-y-2">
                   <div className="font-bold flex items-center gap-1.5 text-emerald-900">
                     <FileCheck className="h-4 w-4 text-emerald-600" />
-                    <span>7.D Approved Breakdown</span>
+                    <span>7.C Approved For Breakdown</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                     <div className="bg-white p-2 rounded-lg border border-emerald-200">
