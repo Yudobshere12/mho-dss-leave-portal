@@ -64,6 +64,7 @@ export const UserManagementScreen: React.FC = () => {
   const [status, setStatus] = useState<UserStatus>('approved')
   const [position, setPosition] = useState('')
   const [barangayId, setBarangayId] = useState('')
+  const [supervisorId, setSupervisorId] = useState('')
   const [employmentStatus, setEmploymentStatus] = useState('Permanent')
   const [contactNumber, setContactNumber] = useState('')
   const [monthlySalary, setMonthlySalary] = useState<number | ''>('')
@@ -199,6 +200,7 @@ export const UserManagementScreen: React.FC = () => {
     setStatus(p.status)
     setPosition(p.position || '')
     setBarangayId(p.barangay_id || '')
+    setSupervisorId(p.supervisor_id || '')
     setEmploymentStatus(p.employment_status || 'Permanent')
     setContactNumber(p.contact_number || '')
     setMonthlySalary('')
@@ -257,6 +259,7 @@ export const UserManagementScreen: React.FC = () => {
         status,
         position: position.trim() || null,
         barangay_id: barangayId || null,
+        supervisor_id: supervisorId && supervisorId !== selectedProfile.id ? supervisorId : null,
         employment_status: employmentStatus || 'Permanent',
         contact_number: contactNumber.trim() || null,
         vacation_credits: Number(vacationCredits),
@@ -860,6 +863,26 @@ export const UserManagementScreen: React.FC = () => {
                     className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Direct Supervisor (7.B Recommender)
+                </label>
+                <select
+                  value={supervisorId}
+                  onChange={(e) => setSupervisorId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                >
+                  <option value="">None / Direct to MHO Head</option>
+                  {profiles
+                    .filter((sup) => sup.id !== selectedProfile.id && sup.status === 'approved')
+                    .map((sup) => (
+                      <option key={sup.id} value={sup.id}>
+                        {sup.full_name} ({sup.position || sup.role})
+                      </option>
+                    ))}
+                </select>
               </div>
 
               {/* Leave Credits Calibration Box */}

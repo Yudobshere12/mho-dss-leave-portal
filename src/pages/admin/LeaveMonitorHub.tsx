@@ -29,6 +29,11 @@ import { FALLBACK_LEAVE_TYPES, type LeaveTypeRecord, getLeaveTypeTheme } from '.
 import { useSystemSettings } from '../../lib/systemSettings'
 import { useBarangays } from '../../lib/barangays'
 import { downloadCsForm6Pdf } from '../../lib/leavePdf'
+import {
+  normalizeLeaveStatus,
+  getLeaveStatusLabel,
+  getLeaveStatusBadgeClass,
+} from '../../lib/leaveStatus'
 import { toDateString } from '../../utils/calendarUtils'
 import type { Database } from '../../types/database.types'
 
@@ -171,7 +176,8 @@ export const LeaveMonitorHub: React.FC = () => {
         (r.other_leave_type && r.other_leave_type.toLowerCase().includes(searchTerm.toLowerCase()))
 
       // Status
-      const matchesStatus = statusFilter === 'ALL' || r.status === statusFilter
+      const matchesStatus =
+        statusFilter === 'ALL' || normalizeLeaveStatus(r.status) === statusFilter
 
       // Category
       const matchesCategory = categoryFilter === 'ALL' || r.leave_type === categoryFilter
@@ -313,9 +319,13 @@ export const LeaveMonitorHub: React.FC = () => {
                   className="w-full rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-hidden transition-all"
                 >
                   <option value="ALL">All Statuses</option>
-                  <option value="PENDING">Pending</option>
+                  <option value="DRAFT">Draft</option>
+                  <option value="SUBMITTED">Submitted</option>
+                  <option value="RECOMMENDED">Recommended</option>
+                  <option value="NOT_RECOMMENDED">Not Recommended</option>
                   <option value="APPROVED">Approved</option>
-                  <option value="REJECTED">Rejected</option>
+                  <option value="DISAPPROVED">Disapproved</option>
+                  <option value="CANCELLED">Cancelled</option>
                 </select>
               </div>
 
@@ -452,15 +462,11 @@ export const LeaveMonitorHub: React.FC = () => {
                           </td>
                           <td className="py-3 px-4">
                             <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold ${
-                                r.status === 'APPROVED'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : r.status === 'REJECTED'
-                                  ? 'bg-red-100 text-red-800'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold ${getLeaveStatusBadgeClass(
+                                r.status
+                              )}`}
                             >
-                              {r.status}
+                              {getLeaveStatusLabel(r.status)}
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right">
@@ -517,6 +523,7 @@ export const LeaveMonitorHub: React.FC = () => {
         application={viewDetailsApp}
         isOpen={Boolean(viewDetailsApp)}
         onClose={() => setViewDetailsApp(null)}
+        onUpdated={fetchRecords}
         barangayName={(() => {
           if (!viewDetailsApp?.user_id) return null
           const prof = availableProfiles.find((p) => p.id === viewDetailsApp.user_id)

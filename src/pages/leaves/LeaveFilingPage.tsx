@@ -486,7 +486,7 @@ export const LeaveFilingPage: React.FC = () => {
 
   const hasAnyError = Object.keys(fieldErrors).length > 0
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent, targetStatus: 'DRAFT' | 'SUBMITTED' = 'SUBMITTED') => {
     e.preventDefault()
     setHasAttemptedSubmit(true)
     setSubmitError(null)
@@ -531,7 +531,7 @@ export const LeaveFilingPage: React.FC = () => {
         details: detailsPayload,
         commutation,
         reason: reason.trim() || null,
-        status: 'PENDING' as const,
+        status: targetStatus,
         created_by_admin_id: filingMode === 'ON_BEHALF' ? currentUser.id : null,
       }
 
@@ -545,7 +545,9 @@ export const LeaveFilingPage: React.FC = () => {
       setLastSubmittedApp(inserted)
       const controlNum = inserted?.control_number || `Leave-${inserted?.id}`
       setSubmitSuccess(
-        `Leave application ${controlNum} successfully filed under CS Form No. 6 and queued for review.`
+        targetStatus === 'DRAFT'
+          ? `Leave application ${controlNum} saved as DRAFT. You can submit it anytime from your dashboard.`
+          : `Leave application ${controlNum} submitted under CS Form No. 6 and routed for review.`
       )
 
       // Reset form fields
@@ -896,6 +898,21 @@ export const LeaveFilingPage: React.FC = () => {
                       const brgyId = effectiveApplicantProfile?.barangay_id
                       if (!brgyId) return 'Unassigned / Central Office'
                       return barangays.find((b) => b.id === brgyId)?.name || 'Assigned Station'
+                    })()}
+                  </span>
+                </div>
+              </div>
+
+              {/* Direct Supervisor (Read-Only) */}
+              <div className="space-y-1.5">
+                <label className={labelClass}>Direct Supervisor (7.B)</label>
+                <div className={readOnlyBoxClass}>
+                  <UserCheck className="h-4 w-4 text-slate-400 shrink-0" />
+                  <span className="truncate">
+                    {(() => {
+                      const supId = effectiveApplicantProfile?.supervisor_id
+                      if (!supId) return 'MHO Head (Direct)'
+                      return availableProfiles.find((p) => p.id === supId)?.full_name || 'Assigned Supervisor'
                     })()}
                   </span>
                 </div>
@@ -1531,29 +1548,45 @@ export const LeaveFilingPage: React.FC = () => {
               )}
             </div>
 
-            <button
-              type="submit"
-              disabled={
-                isSubmitting ||
-                isInitialLoading ||
-                totalDays <= 0 ||
-                isTooEarlyForAdvanceNotice ||
-                Boolean(fieldErrors.balance)
-              }
-              className="inline-flex items-center justify-center gap-2 rounded-full bg-teal-700 px-6 py-2.5 text-xs font-semibold text-white shadow-soft hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all shrink-0"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Submitting...
-                </>
-              ) : (
-                <>
-                  <Send className="h-4 w-4" />
-                  Submit Leave Application
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => handleSubmit(e, 'DRAFT')}
+                disabled={
+                  isSubmitting ||
+                  isInitialLoading ||
+                  totalDays <= 0 ||
+                  isTooEarlyForAdvanceNotice ||
+                  Boolean(fieldErrors.balance)
+                }
+                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+              >
+                Save as Draft
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  isSubmitting ||
+                  isInitialLoading ||
+                  totalDays <= 0 ||
+                  isTooEarlyForAdvanceNotice ||
+                  Boolean(fieldErrors.balance)
+                }
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-teal-700 px-6 py-2.5 text-xs font-semibold text-white shadow-soft hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Submitting...
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-4 w-4" />
+                    Submit Leave Application
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </form>
       </div>

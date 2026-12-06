@@ -14,6 +14,7 @@ import {
   type CalendarDay,
 } from '../utils/calendarUtils'
 import { getLeaveTypeTheme, type LeaveTypeRecord } from '../lib/leaveTypes'
+import { normalizeLeaveStatus } from '../lib/leaveStatus'
 import type { Database } from '../types/database.types'
 
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
@@ -89,7 +90,8 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
   // Filter applications based on calendar-level controls
   const activeApplications = useMemo(() => {
     return applications.filter((app) => {
-      if (!showRejected && app.status === 'REJECTED') {
+      const norm = normalizeLeaveStatus(app.status)
+      if (!showRejected && (norm === 'DISAPPROVED' || norm === 'CANCELLED')) {
         return false
       }
       if (selectedLeaveType !== 'ALL' && app.leave_type !== selectedLeaveType) {
@@ -328,8 +330,9 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                     <div className="space-y-1 flex-1 overflow-hidden">
                       {dayLeaves.slice(0, maxDisplay).map((leave) => {
                         const theme = getLeaveTypeTheme(leave.leave_type)
-                        const isPending = leave.status === 'PENDING'
-                        const isRejected = leave.status === 'REJECTED'
+                        const normStatus = normalizeLeaveStatus(leave.status)
+                        const isPending = ['DRAFT', 'SUBMITTED', 'RECOMMENDED', 'NOT_RECOMMENDED'].includes(normStatus)
+                        const isRejected = normStatus === 'DISAPPROVED' || normStatus === 'CANCELLED'
 
                         return (
                           <button
@@ -451,9 +454,9 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                           </span>
                           <span
                             className={`text-3xs font-semibold px-1.5 py-0.5 rounded-full ${
-                              leave.status === 'APPROVED'
+                              normalizeLeaveStatus(leave.status) === 'APPROVED'
                                 ? 'bg-emerald-100 text-emerald-800'
-                                : leave.status === 'REJECTED'
+                                : normalizeLeaveStatus(leave.status) === 'DISAPPROVED'
                                 ? 'bg-red-100 text-red-800'
                                 : 'bg-amber-100 text-amber-800'
                             }`}

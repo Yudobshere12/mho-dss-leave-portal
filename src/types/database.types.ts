@@ -11,7 +11,24 @@ export type UserStatus = 'pending' | 'approved' | 'rejected'
 
 export type LeaveType = string
 
-export type LeaveStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+export type LeaveStatus =
+  | 'DRAFT'
+  | 'SUBMITTED'
+  | 'RECOMMENDED'
+  | 'NOT_RECOMMENDED'
+  | 'APPROVED'
+  | 'DISAPPROVED'
+  | 'CANCELLED'
+  | 'PENDING'
+  | 'REJECTED'
+
+export type ActingAsRole =
+  | 'applicant'
+  | 'supervisor'
+  | 'mho_head'
+  | 'acting_head'
+  | 'higher_authority'
+  | 'admin'
 
 export type CommutationType = 'requested' | 'not_requested'
 export type RecommendationType = 'for_approval' | 'for_disapproval'
@@ -60,6 +77,7 @@ export interface Database {
           avatar_url?: string | null
           position: string | null
           barangay_id?: string | null
+          supervisor_id?: string | null
           employment_status?: string
           contact_number?: string | null
           vacation_credits: number
@@ -80,6 +98,7 @@ export interface Database {
           avatar_url?: string | null
           position?: string | null
           barangay_id?: string | null
+          supervisor_id?: string | null
           employment_status?: string
           contact_number?: string | null
           vacation_credits?: number
@@ -100,6 +119,7 @@ export interface Database {
           avatar_url?: string | null
           position?: string | null
           barangay_id?: string | null
+          supervisor_id?: string | null
           employment_status?: string
           contact_number?: string | null
           vacation_credits?: number
@@ -189,6 +209,12 @@ export interface Database {
           dss_recommendation: string | null
           created_by_admin_id: string | null
           processed_by_admin_id: string | null
+          recommended_by?: string | null
+          recommended_at?: string | null
+          submitted_at?: string | null
+          cancelled_at?: string | null
+          cancelled_by?: string | null
+          acting_as?: string | null
           admin_remarks: string | null
           processed_at: string | null
           created_at: string
@@ -220,6 +246,12 @@ export interface Database {
           dss_recommendation?: string | null
           created_by_admin_id?: string | null
           processed_by_admin_id?: string | null
+          recommended_by?: string | null
+          recommended_at?: string | null
+          submitted_at?: string | null
+          cancelled_at?: string | null
+          cancelled_by?: string | null
+          acting_as?: string | null
           admin_remarks?: string | null
           processed_at?: string | null
           created_at?: string
@@ -251,6 +283,12 @@ export interface Database {
           dss_recommendation?: string | null
           created_by_admin_id?: string | null
           processed_by_admin_id?: string | null
+          recommended_by?: string | null
+          recommended_at?: string | null
+          submitted_at?: string | null
+          cancelled_at?: string | null
+          cancelled_by?: string | null
+          acting_as?: string | null
           admin_remarks?: string | null
           processed_at?: string | null
           created_at?: string
@@ -388,6 +426,72 @@ export interface Database {
         }
         Relationships: []
       }
+      approval_delegations: {
+        Row: {
+          id: string
+          delegator_id: string
+          delegate_id: string
+          start_date: string
+          end_date: string
+          reason: string
+          created_by: string | null
+          revoked_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          delegator_id: string
+          delegate_id: string
+          start_date: string
+          end_date: string
+          reason: string
+          created_by?: string | null
+          revoked_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          delegator_id?: string
+          delegate_id?: string
+          start_date?: string
+          end_date?: string
+          reason?: string
+          created_by?: string | null
+          revoked_at?: string | null
+          created_at?: string
+        }
+        Relationships: []
+      }
+      approval_logs: {
+        Row: {
+          id: number
+          application_id: number
+          actor_id: string | null
+          acting_as: ActingAsRole
+          action: string
+          remarks: string | null
+          timestamp: string
+        }
+        Insert: {
+          id?: never
+          application_id: number
+          actor_id?: string | null
+          acting_as: ActingAsRole
+          action: string
+          remarks?: string | null
+          timestamp?: string
+        }
+        Update: {
+          id?: never
+          application_id?: number
+          actor_id?: string | null
+          acting_as?: ActingAsRole
+          action?: string
+          remarks?: string | null
+          timestamp?: string
+        }
+        Relationships: []
+      }
       system_settings: {
         Row: {
           key: string
@@ -497,6 +601,50 @@ export interface Database {
           p_position?: string | null
           p_employment_status?: string | null
           p_contact_number?: string | null
+        }
+        Returns: Database['public']['Tables']['profiles']['Row']
+      }
+      submit_draft_leave: {
+        Args: {
+          p_leave_id: number
+        }
+        Returns: Database['public']['Tables']['leave_applications']['Row']
+      }
+      recommend_leave: {
+        Args: {
+          p_leave_id: number
+          p_recommendation: 'for_approval' | 'for_disapproval'
+          p_reason: string
+        }
+        Returns: Database['public']['Tables']['leave_applications']['Row']
+      }
+      cancel_leave: {
+        Args: {
+          p_leave_id: number
+          p_reason?: string | null
+        }
+        Returns: Database['public']['Tables']['leave_applications']['Row']
+      }
+      create_approval_delegation: {
+        Args: {
+          p_delegate_id: string
+          p_start_date: string
+          p_end_date: string
+          p_reason: string
+          p_delegator_id?: string | null
+        }
+        Returns: Database['public']['Tables']['approval_delegations']['Row']
+      }
+      revoke_approval_delegation: {
+        Args: {
+          p_delegation_id: string
+        }
+        Returns: Database['public']['Tables']['approval_delegations']['Row']
+      }
+      assign_employee_supervisor: {
+        Args: {
+          p_user_id: string
+          p_supervisor_id?: string | null
         }
         Returns: Database['public']['Tables']['profiles']['Row']
       }

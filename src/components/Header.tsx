@@ -1,13 +1,23 @@
 import React from 'react'
 import { useDevRole } from '../context/DevRoleContext'
-import { UserCheck, Menu, User } from 'lucide-react'
+import { useAuth } from '../context/AuthContext'
+import { useApprovalAuthority } from '../lib/leaveStatus'
+import { UserCheck, Menu, User, Shield } from 'lucide-react'
 
 interface HeaderProps {
   onToggleSidebar?: () => void
 }
 
 export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
-  const { currentUser } = useDevRole()
+  const { currentUser, availableProfiles } = useDevRole()
+  const { user: authUser, role: authRole } = useAuth()
+  const activeUserId = authUser?.id || currentUser.id
+  const activeRole = authRole || currentUser.role
+  const { isActiveDelegate, isSupervisor } = useApprovalAuthority(
+    activeUserId,
+    activeRole,
+    availableProfiles
+  )
 
   const getRoleBadgeColor = (role: string) => {
     switch (role) {
@@ -37,12 +47,25 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         {/* Current Active Role Badge */}
         <span
           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${getRoleBadgeColor(
-            currentUser.role
+            activeRole
           )}`}
         >
           <UserCheck className="h-3.5 w-3.5" />
-          {currentUser.role}
+          {activeRole}
         </span>
+
+        {isActiveDelegate && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-teal-700 text-white px-2.5 py-0.5 text-2xs font-bold shadow-2xs">
+            <Shield className="h-3 w-3" />
+            Acting MHO Head / OIC
+          </span>
+        )}
+
+        {isSupervisor && activeRole !== 'MHO_HEAD' && (
+          <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 px-2.5 py-0.5 text-2xs font-semibold">
+            Direct Supervisor
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-4">
