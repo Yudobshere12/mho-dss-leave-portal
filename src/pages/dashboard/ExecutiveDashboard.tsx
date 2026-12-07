@@ -11,6 +11,7 @@ import {
   TrendingUp,
   Activity,
   AlertTriangle,
+  Eye,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { useDevRole } from '../../context/DevRoleContext'
@@ -19,13 +20,20 @@ import { isActionAllowed, isRouteAllowed } from '../../lib/permissions'
 import { supabase } from '../../lib/supabase'
 import { exportToCsv } from '../../utils/csv'
 import { PageHeader } from '../../components/PageHeader'
-import { LoadingState } from '../../components/LoadingState'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
 import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
+import { CSForm6DetailModal } from '../../components/CSForm6DetailModal'
 import { ExecutiveDashboardSkeleton } from './ExecutiveDashboardSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import { getLeaveTypeTheme } from '../../lib/leaveTypes'
+import { useSystemSettings } from '../../lib/systemSettings'
+import { downloadCsForm6Pdf } from '../../lib/leavePdf'
+import {
+  normalizeLeaveStatus,
+  getLeaveStatusLabel,
+  getLeaveStatusBadgeClass,
+} from '../../lib/leaveStatus'
 import type { Database } from '../../types/database.types'
 
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
@@ -33,6 +41,7 @@ type LeaveApplication = Database['public']['Tables']['leave_applications']['Row'
 export const ExecutiveDashboard: React.FC = () => {
   const { currentUser, availableProfiles } = useDevRole()
   const { role: authRole, profile: liveProfile, refreshProfile } = useAuth()
+  const { settings } = useSystemSettings()
   const activeRole = authRole || currentUser.role
   const location = useLocation()
 
@@ -49,6 +58,7 @@ export const ExecutiveDashboard: React.FC = () => {
 
   const [applications, setApplications] = useState<LeaveApplication[]>([])
   const [minStaffThreshold, setMinStaffThreshold] = useState<number>(2)
+  const [viewDetailApp, setViewDetailApp] = useState<LeaveApplication | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const showSkeleton = useSkeletonDelayedLoading(isLoading)
@@ -108,9 +118,11 @@ export const ExecutiveDashboard: React.FC = () => {
   // Stat Metrics
   const stats = useMemo(() => {
     const total = applications.length
-    const pending = applications.filter((a) => a.status === 'PENDING').length
-    const approved = applications.filter((a) => a.status === 'APPROVED').length
-    const rejected = applications.filter((a) => a.status === 'REJECTED').length
+    const pending = applications.filter((a) =>
+      ['SUBMITTED', 'RECOMMENDED', 'NOT_RECOMMENDED'].includes(normalizeLeaveStatus(a.status))
+    ).length
+    const approved = applications.filter((a) => normalizeLeaveStatus(a.status) === 'APPROVED').length
+    const rejected = applications.filter((a) => normalizeLeaveStatus(a.status) === 'DISAPPROVED').length
 
     const categoryMap: Record<string, number> = {}
     applications.forEach((a) => {
@@ -495,6 +507,7 @@ export const ExecutiveDashboard: React.FC = () => {
                       <th className="px-4 py-2.5">Days</th>
                       <th className="px-4 py-2.5">Status</th>
                       <th className="px-4 py-2.5">Date Filed</th>
+                      <th className="px-4 py-2.5 text-right">Form 6</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -509,19 +522,45 @@ export const ExecutiveDashboard: React.FC = () => {
                         <td className="px-4 py-2.5 font-bold text-teal-800 text-2xs">{rf.total_days} d</td>
                         <td className="px-4 py-2.5">
                           <span
-                            className={`inline-block rounded-full px-2 py-0.5 text-2xs font-bold ${
-                              rf.status === 'APPROVED'
-                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                : rf.status === 'REJECTED'
-                                ? 'bg-red-50 text-red-800 border border-red-200'
-                                : 'bg-amber-50 text-amber-800 border border-amber-200'
-                            }`}
+                            className={`inline-block rounded-full px-2 py-0.5 text-2xs font-bold ${getLeaveStatusBadgeClass(
+                              rf.status
+                            )}`}
                           >
-                            {rf.status}
+                            {getLeaveStatusLabel(rf.status)}
                           </span>
                         </td>
                         <td className="px-4 py-2.5 text-slate-500 font-mono text-2xs">
                           {new Date(rf.created_at).toLocaleDateString()}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1.5 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setViewDetailApp(rf)}
+                              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-2xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
+                            >
+                              <Eye className="h-3 w-3" />
+                              Details
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                downloadCsForm6Pdf({
+                                  mode: 'filled',
+                                  application: rf,
+                                  officeName: settings.office_name,
+                                  hrmoName: settings.hrmo_name,
+                                  hrmoTitle: settings.hrmo_title,
+                                  mhoName: settings.mho_name,
+                                  mhoTitle: settings.mho_title,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-2xs font-semibold text-teal-800 hover:bg-teal-100 transition-colors"
+                            >
+                              <Download className="h-3 w-3" />
+                              Download Form
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -532,6 +571,18 @@ export const ExecutiveDashboard: React.FC = () => {
           </div>
         </>
       )}
+
+      <CSForm6DetailModal
+        application={viewDetailApp}
+        isOpen={Boolean(viewDetailApp)}
+        onClose={() => setViewDetailApp(null)}
+        onUpdated={loadData}
+        officeName={settings.office_name}
+        hrmoName={settings.hrmo_name}
+        hrmoTitle={settings.hrmo_title}
+        mhoName={settings.mho_name}
+        mhoTitle={settings.mho_title}
+      />
     </div>
   )
 }

@@ -112,4 +112,33 @@ describe('DecisionDialog component', () => {
       remarks: null,
     })
   })
+
+  it('renders supervisor recommendation dialog (7.B) requiring reason', async () => {
+    const onConfirmMock = vi.fn().mockResolvedValue(undefined)
+    const onCloseMock = vi.fn()
+
+    render(
+      <DecisionDialog
+        application={mockApplication}
+        action="RECOMMEND"
+        isOpen={true}
+        isProcessing={false}
+        onClose={onCloseMock}
+        onConfirm={onConfirmMock}
+      />
+    )
+
+    expect(screen.getByText(/Supervisor Recommendation \(7\.B\)/i)).toBeInTheDocument()
+
+    const reasonInput = screen.getByPlaceholderText(/staffing\/operational justification/i)
+    fireEvent.change(reasonInput, { target: { value: 'Barangay coverage verified.' } })
+
+    const submitBtn = screen.getByRole('button', { name: /Submit Recommendation/i })
+    fireEvent.click(submitBtn)
+
+    expect(onConfirmMock).toHaveBeenCalledWith(42, {
+      recommendation: 'for_approval',
+      reason: 'Barangay coverage verified.',
+    })
+  })
 })

@@ -27,6 +27,13 @@ import { LeaveMonitorHubSkeleton } from './LeaveMonitorHubSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import { FALLBACK_LEAVE_TYPES, type LeaveTypeRecord, getLeaveTypeTheme } from '../../lib/leaveTypes'
 import { useSystemSettings } from '../../lib/systemSettings'
+import { useBarangays } from '../../lib/barangays'
+import { downloadCsForm6Pdf } from '../../lib/leavePdf'
+import {
+  normalizeLeaveStatus,
+  getLeaveStatusLabel,
+  getLeaveStatusBadgeClass,
+} from '../../lib/leaveStatus'
 import { toDateString } from '../../utils/calendarUtils'
 import type { Database } from '../../types/database.types'
 
@@ -35,6 +42,7 @@ type LeaveApplication = Database['public']['Tables']['leave_applications']['Row'
 export const LeaveMonitorHub: React.FC = () => {
   const { currentUser, availableProfiles } = useDevRole()
   const { settings } = useSystemSettings()
+  const { barangays } = useBarangays()
 
   const isStaff = currentUser.role === 'STAFF'
   const canAccessCalendar = currentUser.role === 'MHO_ADMIN' || currentUser.role === 'MHO_HEAD'
@@ -168,7 +176,8 @@ export const LeaveMonitorHub: React.FC = () => {
         (r.other_leave_type && r.other_leave_type.toLowerCase().includes(searchTerm.toLowerCase()))
 
       // Status
-      const matchesStatus = statusFilter === 'ALL' || r.status === statusFilter
+      const matchesStatus =
+        statusFilter === 'ALL' || normalizeLeaveStatus(r.status) === statusFilter
 
       // Category
       const matchesCategory = categoryFilter === 'ALL' || r.leave_type === categoryFilter
@@ -310,9 +319,13 @@ export const LeaveMonitorHub: React.FC = () => {
                   className="w-full rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-hidden transition-all"
                 >
                   <option value="ALL">All Statuses</option>
-                  <option value="PENDING">Pending</option>
+                  <option value="DRAFT">Draft</option>
+                  <option value="SUBMITTED">Submitted</option>
+                  <option value="RECOMMENDED">Recommended</option>
+                  <option value="NOT_RECOMMENDED">Not Recommended</option>
                   <option value="APPROVED">Approved</option>
-                  <option value="REJECTED">Rejected</option>
+                  <option value="DISAPPROVED">Disapproved</option>
+                  <option value="CANCELLED">Cancelled</option>
                 </select>
               </div>
 
@@ -449,25 +462,50 @@ export const LeaveMonitorHub: React.FC = () => {
                           </td>
                           <td className="py-3 px-4">
                             <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold ${
-                                r.status === 'APPROVED'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : r.status === 'REJECTED'
-                                  ? 'bg-red-100 text-red-800'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold ${getLeaveStatusBadgeClass(
+                                r.status
+                              )}`}
                             >
-                              {r.status}
+                              {getLeaveStatusLabel(r.status)}
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right">
-                            <button
-                              onClick={() => setViewDetailsApp(r)}
-                              className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 text-2xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
-                            >
-                              <Eye className="h-3 w-3" />
-                              View CS Form 6
-                            </button>
+                            <div className="inline-flex items-center gap-1.5 justify-end">
+                              <button
+                                type="button"
+                                onClick={() => setViewDetailsApp(r)}
+                                className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 text-2xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
+                              >
+                                <Eye className="h-3 w-3" />
+                                View Form 6
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const prof = r.user_id
+                                    ? availableProfiles.find((p) => p.id === r.user_id)
+                                    : undefined
+                                  const brgyName = prof?.barangay_id
+                                    ? barangays.find((b) => b.id === prof.barangay_id)?.name || null
+                                    : null
+                                  downloadCsForm6Pdf({
+                                    mode: 'filled',
+                                    application: r,
+                                    officeName: settings.office_name,
+                                    hrmoName: settings.hrmo_name,
+                                    hrmoTitle: settings.hrmo_title,
+                                    mhoName: settings.mho_name,
+                                    mhoTitle: settings.mho_title,
+                                    barangayName: brgyName,
+                                  })
+                                }}
+                                title="Download CS Form No. 6 PDF"
+                                className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-2xs font-semibold text-teal-800 hover:bg-teal-100 transition-colors"
+                              >
+                                <Download className="h-3 w-3" />
+                                Download Form
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       )
@@ -485,6 +523,13 @@ export const LeaveMonitorHub: React.FC = () => {
         application={viewDetailsApp}
         isOpen={Boolean(viewDetailsApp)}
         onClose={() => setViewDetailsApp(null)}
+        onUpdated={fetchRecords}
+        barangayName={(() => {
+          if (!viewDetailsApp?.user_id) return null
+          const prof = availableProfiles.find((p) => p.id === viewDetailsApp.user_id)
+          if (!prof?.barangay_id) return null
+          return barangays.find((b) => b.id === prof.barangay_id)?.name || null
+        })()}
         officeName={settings.office_name}
         hrmoName={settings.hrmo_name}
         hrmoTitle={settings.hrmo_title}

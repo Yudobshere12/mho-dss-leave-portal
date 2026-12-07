@@ -4,6 +4,7 @@ import {
   XCircle,
   Loader2,
   Calendar,
+  MapPin,
 } from 'lucide-react'
 import { LeaveTypeBadge } from './LeaveTypeBadge'
 import { DssAdvisoryCard } from './DssAdvisoryCard'
@@ -24,15 +25,21 @@ export interface RejectionPayload {
   remarks: string | null
 }
 
+export interface RecommendationPayload {
+  recommendation: 'for_approval' | 'for_disapproval'
+  reason: string
+}
+
 interface DecisionDialogProps {
   application: LeaveApplication | null
-  action: 'APPROVE' | 'REJECT' | null
+  action: 'APPROVE' | 'REJECT' | 'RECOMMEND' | null
   isOpen: boolean
   isProcessing: boolean
+  barangayName?: string | null
   onClose: () => void
   onConfirm: (
     applicationId: number,
-    decisionPayload: ApprovalPayload | RejectionPayload | string
+    decisionPayload: ApprovalPayload | RejectionPayload | RecommendationPayload | string
   ) => Promise<void>
 }
 
@@ -41,6 +48,7 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
   action,
   isOpen,
   isProcessing,
+  barangayName,
   onClose,
   onConfirm,
 }) => {
@@ -49,6 +57,8 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
   const [daysWithoutPay, setDaysWithoutPay] = useState<number>(0)
   const [approvedOthers, setApprovedOthers] = useState<string>('')
   const [disapprovalReason, setDisapprovalReason] = useState<string>('')
+  const [recDecision, setRecDecision] = useState<'for_approval' | 'for_disapproval'>('for_approval')
+  const [recReason, setRecReason] = useState<string>('')
   const [validationError, setValidationError] = useState<string | null>(null)
 
   // Initialize form fields when opening dialog
@@ -60,6 +70,8 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
       setApprovedOthers('')
       setRemarks('')
       setDisapprovalReason('')
+      setRecDecision('for_approval')
+      setRecReason('')
       setValidationError(null)
     }
   }, [application, action])
@@ -79,10 +91,23 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
   if (!isOpen || !application || !action) return null
 
   const isApprove = action === 'APPROVE'
+  const isRecommend = action === 'RECOMMEND'
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setValidationError(null)
+
+    if (isRecommend) {
+      if (!recReason.trim()) {
+        setValidationError('A recommendation reason is required for Section 7.B.')
+        return
+      }
+      await onConfirm(application.id, {
+        recommendation: recDecision,
+        reason: recReason.trim(),
+      })
+      return
+    }
 
     if (isApprove) {
       const totalDecidedDays = Number(daysWithPay) + Number(daysWithoutPay)
@@ -119,16 +144,26 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
         <div className="flex items-center gap-3">
           <div
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-              isApprove
+              isRecommend
+                ? 'bg-teal-50 text-teal-700 border border-teal-200'
+                : isApprove
                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                 : 'bg-red-50 text-red-700 border border-red-200'
             }`}
           >
-            {isApprove ? <CheckCircle2 className="h-5 w-5" /> : <XCircle className="h-5 w-5" />}
+            {isRecommend || isApprove ? (
+              <CheckCircle2 className="h-5 w-5" />
+            ) : (
+              <XCircle className="h-5 w-5" />
+            )}
           </div>
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              {isApprove ? 'Approve Leave Application (7.D)' : 'Disapprove Leave Application (7.D)'}
+              {isRecommend
+                ? 'Supervisor Recommendation (7.B)'
+                : isApprove
+                ? 'Approve Leave Application (7.C)'
+                : 'Disapprove Leave Application (7.D)'}
             </h3>
             <p className="text-xs text-slate-500">
               {application.control_number || `Application #${application.id}`} &bull; {application.employee_name || 'Walk-in Staff'}
@@ -148,11 +183,19 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
               <span className="font-bold text-teal-900">{workingDays} day(s)</span>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 text-slate-600">
-            <Calendar className="h-3.5 w-3.5 text-slate-400" />
-            <span>
-              {application.start_date} to {application.end_date}
-            </span>
+          <div className="flex items-center justify-between gap-2 text-slate-600">
+            <div className="flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5 text-slate-400" />
+              <span>
+                {application.start_date} to {application.end_date}
+              </span>
+            </div>
+            {barangayName && (
+              <div className="inline-flex items-center gap-1 text-2xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
+                <MapPin className="h-3 w-3" />
+                {barangayName}
+              </div>
+            )}
           </div>
         </div>
 
@@ -172,7 +215,50 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
-          {isApprove ? (
+          {isRecommend ? (
+            <div className="space-y-3 bg-teal-50/40 p-3.5 rounded-xl border border-teal-200">
+              <span className="text-2xs uppercase tracking-wider font-bold text-teal-900 block">
+                Civil Service Form 6 Section 7.B Direct Supervisor Recommendation
+              </span>
+
+              <div className="flex gap-4 text-xs font-semibold text-slate-800">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="recDecision"
+                    checked={recDecision === 'for_approval'}
+                    onChange={() => setRecDecision('for_approval')}
+                    className="accent-teal-700"
+                  />
+                  For Approval
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="recDecision"
+                    checked={recDecision === 'for_disapproval'}
+                    onChange={() => setRecDecision('for_disapproval')}
+                    className="accent-rose-600"
+                  />
+                  For Disapproval
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-2xs font-bold text-slate-700 mb-1">
+                  Recommendation Reason *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={recReason}
+                  onChange={(e) => setRecReason(e.target.value)}
+                  placeholder="Provide staffing/operational justification for your recommendation..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
+                />
+              </div>
+            </div>
+          ) : isApprove ? (
             /* Approve Form Fields */
             <div className="space-y-3 bg-emerald-50/40 p-3.5 rounded-xl border border-emerald-200">
               <span className="text-2xs uppercase tracking-wider font-bold text-emerald-900 block">
@@ -288,13 +374,19 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
               type="submit"
               disabled={isProcessing}
               className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold text-white shadow-soft transition-all disabled:opacity-50 ${
-                isApprove
+                isRecommend
+                  ? 'bg-teal-700 hover:bg-teal-800 focus:ring-2 focus:ring-teal-700/30'
+                  : isApprove
                   ? 'bg-emerald-600 hover:bg-emerald-700 focus:ring-2 focus:ring-emerald-600/30'
                   : 'bg-red-600 hover:bg-red-700 focus:ring-2 focus:ring-red-600/30'
               }`}
             >
               {isProcessing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {isApprove ? 'Confirm Approval (CS Form 6)' : 'Confirm Disapproval (CS Form 6)'}
+              {isRecommend
+                ? 'Submit Recommendation (7.B)'
+                : isApprove
+                ? 'Confirm Approval (CS Form 6)'
+                : 'Confirm Disapproval (CS Form 6)'}
             </button>
           </div>
         </form>

@@ -6,15 +6,18 @@ import {
   CalendarCheck,
   ClipboardList,
   Users,
+  MapPin,
   UserCog,
   FileText,
   LogOut,
   X,
+  Shield,
 } from 'lucide-react'
 import { useDevRole } from '../context/DevRoleContext'
 import { useAuth } from '../context/AuthContext'
 import { isRouteAllowed } from '../lib/permissions'
 import { supabase } from '../lib/supabase'
+import { useApprovalAuthority } from '../lib/leaveStatus'
 import mhoLogoPng from '../assets/MHO_logo_cropped.png'
 import type { UserRole } from '../types/database.types'
 
@@ -23,6 +26,7 @@ interface NavItemConfig {
   to: string
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>
   badge?: number | null
+  forceVisible?: boolean
 }
 
 interface NavGroupConfig {
@@ -95,9 +99,9 @@ const SidebarGroup: React.FC<SidebarGroupProps> = ({
   onItemClick,
   showDivider,
 }) => {
-  // Rebuilt: checks the central permissions configuration directly
-  const accessibleItems = group.items.filter((item) =>
-    isRouteAllowed(userRole, item.to)
+  // Rebuilt: checks the central permissions configuration directly (or forceVisible for dynamic supervisor/OIC access)
+  const accessibleItems = group.items.filter(
+    (item) => item.forceVisible || isRouteAllowed(userRole, item.to)
   )
 
   if (accessibleItems.length === 0) return null
@@ -134,9 +138,15 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => {
-  const { currentUser } = useDevRole()
-  const { role: authRole, signOut } = useAuth()
+  const { currentUser, availableProfiles } = useDevRole()
+  const { user: authUser, role: authRole, signOut } = useAuth()
   const activeRole: UserRole = authRole || currentUser.role
+  const activeUserId = authUser?.id || currentUser.id
+  const { canAccessApprovals, pendingCount, isActiveDelegate } = useApprovalAuthority(
+    activeUserId,
+    activeRole,
+    availableProfiles
+  )
 
   const [isHovered, setIsHovered] = useState(false)
   const [pendingUserCount, setPendingUserCount] = useState<number>(0)
@@ -194,6 +204,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
           label: 'Approval Queue',
           to: '/approvals',
           icon: CalendarCheck,
+          badge: pendingCount,
+          forceVisible: canAccessApprovals,
         },
       ],
     },
@@ -209,6 +221,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
           label: 'Personnel Directory',
           to: '/admin/personnel',
           icon: Users,
+        },
+        {
+          label: 'Personnel by Barangay',
+          to: '/admin/personnel-by-barangay',
+          icon: MapPin,
+        },
+        {
+          label: 'Delegation (OIC)',
+          to: '/admin/delegation',
+          icon: Shield,
         },
         {
           label: 'User Management',
@@ -365,7 +387,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
                 {currentUser.full_name}
               </div>
               <div className="truncate text-3xs font-medium text-slate-500">
-                {currentUser.role} &bull; {currentUser.position || 'Staff'}
+                {isActiveDelegate ? 'Acting MHO Head / OIC' : currentUser.role} &bull; {currentUser.position || 'Staff'}
               </div>
             </div>
           </div>

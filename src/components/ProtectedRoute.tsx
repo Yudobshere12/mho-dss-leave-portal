@@ -42,9 +42,14 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requir
   // Active role is driven by authentic authenticated profile (or dev mode fallback)
   const activeRole: UserRole = authRole || currentUser.role
 
-  // 4. Role-based route permission check
+  // 4. Role-based route permission check (/approvals enforces dynamic supervisor/delegate access inside component)
   const routeToCheck = requiredRoute || location.pathname
-  if (routeToCheck && routeToCheck !== '/' && routeToCheck !== '/unauthorized') {
+  if (
+    routeToCheck &&
+    routeToCheck !== '/' &&
+    routeToCheck !== '/unauthorized' &&
+    routeToCheck !== '/approvals'
+  ) {
     if (!isRouteAllowed(activeRole, routeToCheck)) {
       // User is not authorized for this specific route -> redirect to /dashboard
       // Include state so dashboard or layout can display an unauthorized toast/fallback if needed

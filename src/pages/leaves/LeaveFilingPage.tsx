@@ -12,11 +12,19 @@ import {
   UserPlus,
   Building,
   User,
+  Lock,
+  Banknote,
+  Eye,
+  EyeOff,
+  MapPin,
+  Download,
 } from 'lucide-react'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
-import { countWeekdays } from '../../utils/weekday'
+import { countWorkingDays } from '../../utils/weekday'
+import { useBarangays } from '../../lib/barangays'
+import { downloadCsForm6Pdf } from '../../lib/leavePdf'
 import { PageHeader } from '../../components/PageHeader'
 import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
 import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
@@ -30,7 +38,6 @@ import type { Database, CommutationType, LeaveDetails } from '../../types/databa
 
 type LeaveType = Database['public']['Tables']['leave_applications']['Row']['leave_type']
 
-// Helper to format full name Last, First, Middle
 function formatLastFirst(fullName: string | null | undefined): string {
   if (!fullName) return ''
   const parts = fullName.trim().split(/\s+/)
@@ -40,13 +47,46 @@ function formatLastFirst(fullName: string | null | undefined): string {
   return `${last}, ${rest}`
 }
 
+function toIsoDate(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+interface FieldErrors {
+  walkInName?: string
+  positionAtFiling?: string
+  otherLeaveType?: string
+  detailSpecify?: string
+  detailIllness?: string
+  startDate?: string
+  endDate?: string
+  workingDays?: string
+  balance?: string
+}
+
 export const LeaveFilingPage: React.FC = () => {
   const { user, loading: authLoading } = useAuth()
   const { currentUser, availableProfiles, isLoading: devRoleLoading } = useDevRole()
   const { settings, isLoading: settingsLoading } = useSystemSettings()
+  const { barangays } = useBarangays()
+
+  const [todayDate] = useState<Date>(() => new Date())
+  const todayIso = useMemo(() => toIsoDate(todayDate), [todayDate])
+  const todayFormatted = useMemo(
+    () =>
+      todayDate.toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      }),
+    [todayDate]
+  )
 
   const [leaveTypes, setLeaveTypes] = useState<LeaveTypeRecord[]>(FALLBACK_LEAVE_TYPES)
   const [isTypesLoading, setIsTypesLoading] = useState<boolean>(true)
+  const [holidayDates, setHolidayDates] = useState<string[]>([])
   const [filingMode, setFilingMode] = useState<'SELF' | 'ON_BEHALF'>('SELF')
 
   // On-Behalf specific sub-state
@@ -54,12 +94,14 @@ export const LeaveFilingPage: React.FC = () => {
   const [selectedUserId, setSelectedUserId] = useState<string>('')
   const [walkInName, setWalkInName] = useState<string>('')
 
-  // Form Fields - Civil Service Form No. 6 (Revised 2020)
-  const [positionAtFiling, setPositionAtFiling] = useState<string>('')
+  // Form Header Fields - CS Form No. 6 (Revised 2020)
+  const [positionOverride, setPositionOverride] = useState<string | null>(null)
+  const [showSalaryField, setShowSalaryField] = useState<boolean>(false)
+  const [monthlySalary, setMonthlySalary] = useState<number | null>(null)
+
+  // Section 6.A & 6.B
   const [leaveType, setLeaveType] = useState<LeaveType>('VL')
   const [otherLeaveType, setOtherLeaveType] = useState('')
-
-  // Section 6.B Details fields
   const [detailLocation, setDetailLocation] = useState<'within_philippines' | 'abroad'>('within_philippines')
   const [detailCareType, setDetailCareType] = useState<'in_hospital' | 'out_patient'>('out_patient')
   const [detailIllness, setDetailIllness] = useState<string>('')
@@ -67,15 +109,18 @@ export const LeaveFilingPage: React.FC = () => {
   const [detailOtherPurpose, setDetailOtherPurpose] = useState<'' | 'monetization' | 'terminal_leave'>('')
   const [detailSpecify, setDetailSpecify] = useState<string>('')
 
-  // Dates and Working Days
+  // Section 6.C & 6.D
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [commutation, setCommutation] = useState<CommutationType>('not_requested')
   const [reason, setReason] = useState('')
 
-  // UI state
+  // Validation & Submission state
+  const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
+  const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null)
+  const [lastSubmittedApp, setLastSubmittedApp] = useState<Database['public']['Tables']['leave_applications']['Row'] | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   // Live DSS RPC check state
@@ -86,21 +131,26 @@ export const LeaveFilingPage: React.FC = () => {
   const canFileSelf = ['STAFF', 'MHO_ADMIN', 'MHO_HEAD'].includes(currentUser.role)
   const canFileOnBehalf = ['MHO_ADMIN', 'MHO_HEAD'].includes(currentUser.role)
 
-  // Working days count
-  const totalDays = useMemo(() => {
-    if (!startDate || !endDate) return 0
-    return countWeekdays(startDate, endDate)
-  }, [startDate, endDate])
+  const defaultSelectedUserId = useMemo(() => {
+    if (availableProfiles.length === 0) return ''
+    const firstStaff = availableProfiles.find((p) => p.role === 'STAFF')
+    return (firstStaff || availableProfiles[0]).id
+  }, [availableProfiles])
+
+  const effectiveSelectedUserId = selectedUserId || defaultSelectedUserId
 
   // Effective applicant profile
   const effectiveUserId =
     filingMode === 'SELF'
-      ? (user?.id || currentUser.id)
+      ? user?.id || currentUser.id
       : targetType === 'REGISTERED'
-      ? selectedUserId || (availableProfiles[0]?.id ?? '')
+      ? effectiveSelectedUserId || null
       : null
 
-  const effectiveApplicantProfile = availableProfiles.find((p) => p.id === effectiveUserId)
+  const effectiveApplicantProfile = useMemo(() => {
+    if (!effectiveUserId) return undefined
+    return availableProfiles.find((p) => p.id === effectiveUserId) || (filingMode === 'SELF' ? currentUser : undefined)
+  }, [availableProfiles, effectiveUserId, filingMode, currentUser])
 
   const effectiveEmployeeName =
     filingMode === 'SELF'
@@ -109,21 +159,19 @@ export const LeaveFilingPage: React.FC = () => {
       ? effectiveApplicantProfile?.full_name || ''
       : walkInName.trim()
 
-  // Update position prefill whenever applicant changes
-  useEffect(() => {
-    if (filingMode === 'SELF') {
-      setPositionAtFiling(currentUser.position || '')
-    } else if (targetType === 'REGISTERED' && effectiveApplicantProfile) {
-      setPositionAtFiling(effectiveApplicantProfile.position || '')
-    } else {
-      setPositionAtFiling('')
-    }
-  }, [filingMode, targetType, effectiveApplicantProfile, currentUser])
+  const defaultPosition =
+    filingMode === 'SELF'
+      ? currentUser.position || ''
+      : targetType === 'REGISTERED'
+      ? effectiveApplicantProfile?.position || ''
+      : ''
 
-  // Load dynamic leave types from DB
+  const positionAtFiling = positionOverride !== null ? positionOverride : defaultPosition
+
+  // Load dynamic leave types + optional holidays table
   useEffect(() => {
     let isMounted = true
-    async function loadTypes() {
+    async function loadFormReferenceData() {
       try {
         const { data, error } = await supabase
           .from('leave_types')
@@ -141,19 +189,84 @@ export const LeaveFilingPage: React.FC = () => {
           setIsTypesLoading(false)
         }
       }
+
+      // Gracefully check if a holidays table exists in Supabase for working-day exclusion
+      try {
+        const { data: holidayRows, error: holidayErr } = await (supabase as unknown as {
+          from: (table: string) => { select: (cols: string) => Promise<{ data: Array<{ date?: string }> | null; error: unknown }> }
+        })
+          .from('holidays')
+          .select('date')
+
+        if (!holidayErr && Array.isArray(holidayRows) && isMounted) {
+          const dates = holidayRows
+            .map((h) => h.date)
+            .filter((d): d is string => typeof d === 'string' && d.length >= 10)
+            .map((d) => d.slice(0, 10))
+          setHolidayDates(dates)
+        }
+      } catch {
+        // Optional holidays table not provisioned; weekend-only calculation applies
+      }
     }
-    loadTypes()
+    loadFormReferenceData()
     return () => {
       isMounted = false
     }
   }, [])
 
+  // Fetch optional confidential salary if permitted (owner or MHO_ADMIN/MHO_HEAD)
   useEffect(() => {
-    if (!selectedUserId && availableProfiles.length > 0) {
-      const firstNonAdmin = availableProfiles.find((p) => p.role === 'STAFF') || availableProfiles[0]
-      setSelectedUserId(firstNonAdmin.id)
+    let isMounted = true
+    async function loadSalary() {
+      if (!effectiveUserId) {
+        if (isMounted) setMonthlySalary(null)
+        return
+      }
+      try {
+        const { data, error } = await supabase
+          .from('employee_compensation')
+          .select('monthly_salary')
+          .eq('user_id', effectiveUserId)
+          .maybeSingle()
+
+        if (isMounted) {
+          setMonthlySalary(!error && data ? Number(data.monthly_salary) : null)
+        }
+      } catch {
+        if (isMounted) setMonthlySalary(null)
+      }
     }
-  }, [availableProfiles, selectedUserId])
+    loadSalary()
+    return () => {
+      isMounted = false
+    }
+  }, [effectiveUserId])
+
+  // Working days count (excluding weekends & any configured holidays)
+  const totalDays = useMemo(() => {
+    if (!startDate || !endDate) return 0
+    return countWorkingDays(startDate, endDate, holidayDates)
+  }, [startDate, endDate, holidayDates])
+
+  const selectedTypeConfig = useMemo(
+    () => leaveTypes.find((t) => t.code === leaveType),
+    [leaveTypes, leaveType]
+  )
+
+  // Earliest allowed start date according to leave_types configuration (5-day advance notice)
+  const minStartDate = useMemo(() => {
+    const d = new Date(todayDate)
+    if (selectedTypeConfig?.requires_advance_filing && selectedTypeConfig.min_advance_days > 0) {
+      d.setDate(d.getDate() + selectedTypeConfig.min_advance_days)
+    }
+    return toIsoDate(d)
+  }, [todayDate, selectedTypeConfig])
+
+  const isTooEarlyForAdvanceNotice = useMemo(() => {
+    if (!selectedTypeConfig?.requires_advance_filing || !startDate) return false
+    return startDate < minStartDate
+  }, [selectedTypeConfig, startDate, minStartDate])
 
   // Live DSS check effect
   useEffect(() => {
@@ -207,13 +320,12 @@ export const LeaveFilingPage: React.FC = () => {
       const chargedTo = activeTypeConfig?.charged_to ?? 'NONE'
       const typeLabel = activeTypeConfig?.name ?? leaveType
 
-      // Advance notice check fallback
       if (activeTypeConfig?.requires_advance_filing && startDate) {
-        const today = new Date()
-        today.setHours(0, 0, 0, 0)
         const start = new Date(startDate)
         start.setHours(0, 0, 0, 0)
-        const diffDays = Math.ceil((start.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
+        const todayMidnight = new Date(todayDate)
+        todayMidnight.setHours(0, 0, 0, 0)
+        const diffDays = Math.ceil((start.getTime() - todayMidnight.getTime()) / (1000 * 60 * 60 * 24))
         if (diffDays < activeTypeConfig.min_advance_days) {
           setDssRecommendation('NEEDS_REVIEW')
           setDssReason(
@@ -250,13 +362,11 @@ export const LeaveFilingPage: React.FC = () => {
       isCancelled = true
       clearTimeout(timer)
     }
-  }, [effectiveUserId, leaveType, totalDays, startDate, endDate, effectiveApplicantProfile, currentUser, leaveTypes])
-
-  const selectedTypeConfig = leaveTypes.find((t) => t.code === leaveType)
+  }, [effectiveUserId, leaveType, totalDays, startDate, endDate, effectiveApplicantProfile, currentUser, leaveTypes, todayDate])
 
   const dssViewModel = useMemo(() => {
     if (!startDate || !endDate || (!dssRecommendation && !dssReason)) return null
-    return parseDssFromRpc(dssRecommendation, dssReason, {
+    return parseDssFromColumnSafe(dssRecommendation, dssReason, {
       leaveTypeName: selectedTypeConfig?.name || leaveType,
       startDate,
       endDate,
@@ -264,108 +374,147 @@ export const LeaveFilingPage: React.FC = () => {
     })
   }, [startDate, endDate, dssRecommendation, dssReason, selectedTypeConfig, leaveType, totalDays])
 
-  // Earliest allowed start date according to leave_types configuration
-  const minStartDate = useMemo(() => {
-    const today = new Date()
-    if (selectedTypeConfig?.requires_advance_filing && selectedTypeConfig.min_advance_days > 0) {
-      today.setDate(today.getDate() + selectedTypeConfig.min_advance_days)
-    }
-    return today.toISOString().slice(0, 10)
-  }, [selectedTypeConfig])
-
-  // Advance filing violation check
-  const isTooEarlyForAdvanceNotice = useMemo(() => {
-    if (!selectedTypeConfig?.requires_advance_filing || !startDate) return false
-    return startDate < minStartDate
-  }, [selectedTypeConfig, startDate, minStartDate])
   const isVLorSPL = ['VL', 'FL', 'SPL'].includes(leaveType)
   const isSL = leaveType === 'SL'
   const isSLBW = leaveType === 'SLBW'
   const isStudy = leaveType === 'STUDY'
   const isOther = leaveType === 'OTHER'
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  // Section 7.A live preview computation
+  const creditsPreview = useMemo(() => {
+    if (!effectiveApplicantProfile) return null
+    const vlEarned = Number(effectiveApplicantProfile.vacation_credits ?? 0)
+    const slEarned = Number(effectiveApplicantProfile.sick_credits ?? 0)
+    const chargedTo = selectedTypeConfig?.charged_to ?? 'NONE'
+    const vlLess = chargedTo === 'VL' ? totalDays : 0
+    const slLess = chargedTo === 'SL' ? totalDays : 0
+    return {
+      asOf: todayIso,
+      vlEarned,
+      vlLess,
+      vlBalance: vlEarned - vlLess,
+      slEarned,
+      slLess,
+      slBalance: slEarned - slLess,
+      totalEarned: vlEarned + slEarned,
+      totalLess: vlLess + slLess,
+      totalBalance: vlEarned + slEarned - (vlLess + slLess),
+    }
+  }, [effectiveApplicantProfile, selectedTypeConfig, totalDays, todayIso])
+
+  // Inline validation errors
+  const fieldErrors: FieldErrors = useMemo(() => {
+    const errs: FieldErrors = {}
+
+    if (filingMode === 'ON_BEHALF' && targetType === 'WALK_IN' && !walkInName.trim()) {
+      errs.walkInName = 'Walk-in employee full name is required.'
+    }
+
+    if (!positionAtFiling.trim()) {
+      errs.positionAtFiling = 'Position title is required.'
+    }
+
+    if (leaveType === 'OTHER' && !otherLeaveType.trim()) {
+      errs.otherLeaveType = 'Please specify the leave category.'
+    }
+
+    if (isVLorSPL && !detailSpecify.trim()) {
+      errs.detailSpecify = 'Please specify the destination or location.'
+    } else if (isOther && !detailSpecify.trim()) {
+      errs.detailSpecify = 'Please specify details for this leave request.'
+    }
+
+    if ((isSL || isSLBW) && !detailIllness.trim()) {
+      errs.detailIllness = isSLBW
+        ? 'Please specify the gynecological disorder or procedure.'
+        : 'Please specify the illness or diagnosis.'
+    }
+
+    if (!startDate) {
+      errs.startDate = 'Start date is required.'
+    } else if (isTooEarlyForAdvanceNotice) {
+      errs.startDate = `Must be at least ${selectedTypeConfig?.min_advance_days || 5} days ahead (earliest: ${minStartDate}).`
+    }
+
+    if (!endDate) {
+      errs.endDate = 'End date is required.'
+    } else if (startDate && endDate < startDate) {
+      errs.endDate = 'End date cannot be earlier than start date.'
+    }
+
+    if (startDate && endDate && endDate >= startDate && totalDays <= 0) {
+      errs.workingDays = 'Selected range contains no working days (weekends/holidays only).'
+    }
+
+    if (effectiveApplicantProfile && totalDays > 0) {
+      const chargedTo = selectedTypeConfig?.charged_to ?? 'NONE'
+      if (chargedTo === 'VL' && totalDays > effectiveApplicantProfile.vacation_credits) {
+        errs.balance = `Requested ${totalDays} day(s) exceeds available Vacation Leave credits (${effectiveApplicantProfile.vacation_credits.toFixed(2)}).`
+      } else if (chargedTo === 'SL' && totalDays > effectiveApplicantProfile.sick_credits) {
+        errs.balance = `Requested ${totalDays} day(s) exceeds available Sick Leave credits (${effectiveApplicantProfile.sick_credits.toFixed(2)}).`
+      }
+    }
+
+    return errs
+  }, [
+    filingMode,
+    targetType,
+    walkInName,
+    positionAtFiling,
+    leaveType,
+    otherLeaveType,
+    isVLorSPL,
+    isOther,
+    isSL,
+    isSLBW,
+    detailSpecify,
+    detailIllness,
+    startDate,
+    endDate,
+    isTooEarlyForAdvanceNotice,
+    selectedTypeConfig,
+    minStartDate,
+    totalDays,
+    effectiveApplicantProfile,
+  ])
+
+  const shouldShowError = (field: keyof FieldErrors) =>
+    Boolean(fieldErrors[field] && (hasAttemptedSubmit || touched[field]))
+
+  const markTouched = (field: string) =>
+    setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }))
+
+  const hasAnyError = Object.keys(fieldErrors).length > 0
+
+  const handleSubmit = async (e: React.FormEvent, targetStatus: 'DRAFT' | 'SUBMITTED' = 'SUBMITTED') => {
     e.preventDefault()
+    setHasAttemptedSubmit(true)
     setSubmitError(null)
     setSubmitSuccess(null)
 
-    if (!startDate || !endDate) {
-      setSubmitError('Please specify both start and end dates.')
-      return
-    }
-
-    if (new Date(endDate) < new Date(startDate)) {
-      setSubmitError('End date cannot be earlier than start date.')
-      return
-    }
-
-    if (totalDays <= 0) {
-      setSubmitError('Selected date range contains no valid working days (weekends only).')
-      return
-    }
-
-    if (isTooEarlyForAdvanceNotice) {
-      setSubmitError(
-        `Advance filing notice requirement not met: ${selectedTypeConfig?.name || leaveType} must be filed at least ${selectedTypeConfig?.min_advance_days || 5} days before the start date. Earliest allowed start date is ${minStartDate}.`
-      )
-      return
-    }
-
-    if (filingMode === 'ON_BEHALF' && targetType === 'WALK_IN' && !walkInName.trim()) {
-      setSubmitError('Please specify the full name of the walk-in employee.')
+    if (hasAnyError) {
+      const firstError = Object.values(fieldErrors).find(Boolean)
+      setSubmitError(firstError || 'Please fix the highlighted fields before submitting.')
       return
     }
 
     // Prepare details payload according to CS Form 6 Section 6.B rules
     const detailsPayload: LeaveDetails = {}
-
     if (isVLorSPL) {
-      if (!detailSpecify.trim()) {
-        setSubmitError('Please specify the location/destination for vacation/privilege leave.')
-        return
-      }
       detailsPayload.location = detailLocation
       detailsPayload.specify = detailSpecify.trim()
     } else if (isSL) {
-      if (!detailIllness.trim()) {
-        setSubmitError('Please specify the illness or medical condition for sick leave.')
-        return
-      }
       detailsPayload.care_type = detailCareType
       detailsPayload.illness = detailIllness.trim()
     } else if (isSLBW) {
-      if (!detailIllness.trim()) {
-        setSubmitError('Please specify the illness or gynecological disorder for Special Leave Benefits for Women.')
-        return
-      }
       detailsPayload.illness = detailIllness.trim()
     } else if (isStudy) {
       detailsPayload.study_purpose = detailStudyPurpose
     } else if (isOther) {
-      if (!detailSpecify.trim()) {
-        setSubmitError('Please specify details for other leave category.')
-        return
-      }
       detailsPayload.specify = detailSpecify.trim()
     }
-
     if (detailOtherPurpose) {
       detailsPayload.other_purpose = detailOtherPurpose
-    }
-
-    if (effectiveApplicantProfile) {
-      const activeTypeConfig = leaveTypes.find((t) => t.code === leaveType)
-      const chargedTo = activeTypeConfig?.charged_to ?? 'NONE'
-      let availableCredits = 999
-      if (chargedTo === 'VL') availableCredits = effectiveApplicantProfile.vacation_credits
-      else if (chargedTo === 'SL') availableCredits = effectiveApplicantProfile.sick_credits
-
-      if (totalDays > availableCredits) {
-        setSubmitError(
-          `Requested ${totalDays} day(s) exceeds available remaining balance (${availableCredits} days) for ${activeTypeConfig?.name || leaveType}.`
-        )
-        return
-      }
     }
 
     setIsSubmitting(true)
@@ -382,7 +531,7 @@ export const LeaveFilingPage: React.FC = () => {
         details: detailsPayload,
         commutation,
         reason: reason.trim() || null,
-        status: 'PENDING' as const,
+        status: targetStatus,
         created_by_admin_id: filingMode === 'ON_BEHALF' ? currentUser.id : null,
       }
 
@@ -392,18 +541,25 @@ export const LeaveFilingPage: React.FC = () => {
         throw new Error(error.message)
       }
 
-      const inserted = data?.[0]
+      const inserted = data?.[0] ?? null
+      setLastSubmittedApp(inserted)
       const controlNum = inserted?.control_number || `Leave-${inserted?.id}`
       setSubmitSuccess(
-        `Leave application ${controlNum} successfully filed under CS Form No. 6 and queued for executive review.`
+        targetStatus === 'DRAFT'
+          ? `Leave application ${controlNum} saved as DRAFT. You can submit it anytime from your dashboard.`
+          : `Leave application ${controlNum} submitted under CS Form No. 6 and routed for review.`
       )
 
-      // Reset form
+      // Reset form fields
       setReason('')
       setOtherLeaveType('')
       setDetailSpecify('')
       setDetailIllness('')
       setDetailOtherPurpose('')
+      setStartDate('')
+      setEndDate('')
+      setHasAttemptedSubmit(false)
+      setTouched({})
       if (targetType === 'WALK_IN') setWalkInName('')
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -422,33 +578,56 @@ export const LeaveFilingPage: React.FC = () => {
 
   if (!canFileSelf && !canFileOnBehalf) {
     return (
-      <div className="max-w-2xl mx-auto space-y-6">
+      <div className="max-w-3xl mx-auto space-y-6">
         <PageHeader title="Apply for Leave" />
         <NotAuthorizedFallback message="Your current role does not have permission to file leave applications." />
       </div>
     )
   }
 
-  const todayFormatted = new Date().toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  })
+  const inputBaseClass =
+    'h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 font-medium shadow-2xs focus:border-teal-700 focus:outline-hidden focus:ring-2 focus:ring-teal-700/15'
+  const readOnlyBoxClass =
+    'h-10 px-3 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold text-xs flex items-center gap-2 overflow-hidden shadow-2xs'
+  const labelClass =
+    'block text-xs font-bold text-slate-700 uppercase tracking-wide whitespace-nowrap'
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6 pb-20">
       <PageHeader
         title={filingMode === 'ON_BEHALF' ? 'On-Behalf Leave Filing' : 'Apply for Leave'}
+        action={
+          <button
+            type="button"
+            onClick={() =>
+              downloadCsForm6Pdf({
+                mode: 'blank',
+                officeName: settings.office_name,
+                hrmoName: settings.hrmo_name,
+                hrmoTitle: settings.hrmo_title,
+                mhoName: settings.mho_name,
+                mhoTitle: settings.mho_title,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download Blank Form
+          </button>
+        }
       />
 
       {/* Mode Switcher: visible to MHO_ADMIN and MHO_HEAD */}
       {canFileOnBehalf && (
-        <div className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/70 p-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/70 p-2 text-xs">
           <span className="font-semibold text-teal-900 px-2">Filing Mode:</span>
           <button
             type="button"
-            onClick={() => setFilingMode('SELF')}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-colors ${
+            onClick={() => {
+              setFilingMode('SELF')
+              setPositionOverride(null)
+            }}
+            className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium transition-colors ${
               filingMode === 'SELF'
                 ? 'bg-teal-700 text-white shadow-soft font-semibold'
                 : 'text-teal-800 hover:bg-teal-100/70'
@@ -459,8 +638,11 @@ export const LeaveFilingPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setFilingMode('ON_BEHALF')}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-colors ${
+            onClick={() => {
+              setFilingMode('ON_BEHALF')
+              setPositionOverride(null)
+            }}
+            className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium transition-colors ${
               filingMode === 'ON_BEHALF'
                 ? 'bg-teal-700 text-white shadow-soft font-semibold'
                 : 'text-teal-800 hover:bg-teal-100/70'
@@ -473,33 +655,55 @@ export const LeaveFilingPage: React.FC = () => {
       )}
 
       {/* Main CS Form No. 6 Container */}
-      <div className="rounded-2xl border border-slate-200 bg-white shadow-soft overflow-hidden">
-        {/* Banner Header */}
-        <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <FileSignature className="h-5 w-5 text-teal-400" />
-            <div>
+      <div className="rounded-2xl border border-slate-200 bg-white shadow-soft overflow-visible">
+        {/* Official Banner Header */}
+        <div className="bg-slate-900 text-white px-6 py-4 rounded-t-2xl flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <FileSignature className="h-5 w-5 text-teal-400 shrink-0" />
+            <div className="min-w-0">
               <span className="text-3xs uppercase tracking-widest text-slate-400 font-semibold block">
-                Civil Service Form No. 6 (Application for Leave, Revised 2020)
+                Civil Service Form No. 6 (Revised 2020) &bull; Application for Leave
               </span>
-              <h2 className="text-sm font-bold text-white">
+              <h2 className="text-sm font-bold text-white truncate">
                 {settings.office_name} &bull; Municipality of Manolo Fortich
               </h2>
             </div>
           </div>
-          <span className="text-2xs font-mono font-medium text-teal-300 bg-teal-950/60 border border-teal-800/80 px-2 py-0.5 rounded-md hidden sm:inline-block">
-            CS Form 6
+          <span className="text-2xs font-mono font-medium text-teal-300 bg-teal-950/60 border border-teal-800/80 px-2.5 py-1 rounded-md shrink-0">
+            CS Form No. 6
           </span>
         </div>
 
-        <div className="p-5 md:p-6 space-y-5">
+        <form onSubmit={handleSubmit} noValidate className="p-5 md:p-6 space-y-6 text-xs">
           {submitSuccess && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 flex items-start gap-2.5">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold text-sm">Application Filed Successfully</div>
-                <div className="mt-0.5 text-emerald-800">{submitSuccess}</div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-sm">Application Filed Successfully</div>
+                  <div className="mt-0.5 text-emerald-800">{submitSuccess}</div>
+                </div>
               </div>
+              {lastSubmittedApp && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCsForm6Pdf({
+                      mode: 'filled',
+                      application: lastSubmittedApp,
+                      officeName: settings.office_name,
+                      hrmoName: settings.hrmo_name,
+                      hrmoTitle: settings.hrmo_title,
+                      mhoName: settings.mho_name,
+                      mhoTitle: settings.mho_title,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 shrink-0 transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download Form
+                </button>
+              )}
             </div>
           )}
 
@@ -507,172 +711,239 @@ export const LeaveFilingPage: React.FC = () => {
             <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900 flex items-start gap-2.5">
               <AlertCircle className="h-5 w-5 text-rose-600 shrink-0 mt-0.5" />
               <div>
-                <div className="font-bold text-sm">Submission Error</div>
+                <div className="font-bold text-sm">Please Check Form Entries</div>
                 <div className="mt-0.5 text-rose-800">{submitError}</div>
               </div>
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-6 text-xs">
-            {/* On-Behalf Target Selector */}
-            {filingMode === 'ON_BEHALF' && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
-                <label className="block text-2xs font-bold text-slate-700 uppercase tracking-wider">
-                  Target Applicant
-                </label>
+          {/* On-Behalf Target Selector */}
+          {filingMode === 'ON_BEHALF' && (
+            <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                <span className={labelClass}>Target Applicant *</span>
                 <div className="flex gap-4 text-xs font-medium text-slate-700">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
+                  <label className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
                     <input
                       type="radio"
                       name="targetType"
                       checked={targetType === 'REGISTERED'}
-                      onChange={() => setTargetType('REGISTERED')}
+                      onChange={() => {
+                        setTargetType('REGISTERED')
+                        setPositionOverride(null)
+                      }}
                       className="text-teal-700 focus:ring-teal-700 accent-teal-700"
                     />
                     Registered Employee
                   </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
+                  <label className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
                     <input
                       type="radio"
                       name="targetType"
                       checked={targetType === 'WALK_IN'}
-                      onChange={() => setTargetType('WALK_IN')}
+                      onChange={() => {
+                        setTargetType('WALK_IN')
+                        setPositionOverride('')
+                      }}
                       className="text-teal-700 focus:ring-teal-700 accent-teal-700"
                     />
-                    Walk-in Personnel (Non-portal)
+                    Walk-in Personnel
                   </label>
                 </div>
-
-                {targetType === 'REGISTERED' ? (
-                  <div>
-                    <label className="block text-2xs font-semibold text-slate-600 mb-1">
-                      Select Personnel *
-                    </label>
-                    <select
-                      value={effectiveUserId || ''}
-                      onChange={(e) => setSelectedUserId(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
-                    >
-                      {availableProfiles.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {formatLastFirst(p.full_name)} ({p.position || p.role})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : (
-                  <div>
-                    <label className="block text-2xs font-semibold text-slate-600 mb-1">
-                      Walk-in Full Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={walkInName}
-                      onChange={(e) => setWalkInName(e.target.value)}
-                      placeholder="e.g. Dela Cruz, Juan M."
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
-                    />
-                  </div>
-                )}
               </div>
-            )}
 
-            {/* Section 1 to 5: Form Header Fields (Form Order) */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/80 space-y-3">
-              <span className="text-2xs uppercase tracking-wider font-bold text-slate-600 block border-b border-slate-200 pb-1.5">
-                Form Header Information
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.4fr_1.2fr_1fr_1fr] gap-4 items-end">
-                {/* 1. Office / Agency */}
-                <div className="flex flex-col justify-end gap-1.5">
-                  <label className="block text-xs uppercase font-bold text-slate-500 tracking-wide whitespace-nowrap">
-                    1. Office / Agency
+              {targetType === 'REGISTERED' ? (
+                <div className="space-y-1.5">
+                  <label className={labelClass} htmlFor="onBehalfUserSelect">
+                    Select Employee *
                   </label>
-                  <div
-                    title={settings.office_name}
-                    className="h-10 px-3 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold text-xs flex items-center gap-2 overflow-hidden shadow-2xs"
+                  <select
+                    id="onBehalfUserSelect"
+                    value={effectiveUserId || ''}
+                    onChange={(e) => {
+                      setSelectedUserId(e.target.value)
+                      setPositionOverride(null)
+                    }}
+                    className={inputBaseClass}
                   >
-                    <Building className="h-4 w-4 text-slate-400 shrink-0" />
-                    <span className="truncate">{settings.office_name}</span>
-                  </div>
+                    {availableProfiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {formatLastFirst(p.full_name)} ({p.position || p.role})
+                      </option>
+                    ))}
+                  </select>
                 </div>
-
-                {/* 2. Name (Last, First, Middle) */}
-                <div className="flex flex-col justify-end gap-1.5">
-                  <label className="block text-xs uppercase font-bold text-slate-500 tracking-wide whitespace-nowrap">
-                    2. Name (Last, First, MI)
-                  </label>
-                  <div
-                    title={formatLastFirst(effectiveEmployeeName) || 'Applicant Name'}
-                    className="h-10 px-3 rounded-lg bg-white border border-slate-300 text-slate-900 font-semibold text-xs flex items-center gap-2 overflow-hidden shadow-2xs"
-                  >
-                    <User className="h-4 w-4 text-slate-400 shrink-0" />
-                    <span className="truncate">{formatLastFirst(effectiveEmployeeName) || 'Applicant Name'}</span>
-                  </div>
-                </div>
-
-                {/* 3. Date of Filing */}
-                <div className="flex flex-col justify-end gap-1.5">
-                  <label className="block text-xs uppercase font-bold text-slate-500 tracking-wide whitespace-nowrap">
-                    3. Date of Filing
-                  </label>
-                  <div className="h-10 px-3 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold text-xs flex items-center gap-2 overflow-hidden shadow-2xs">
-                    <Calendar className="h-4 w-4 text-slate-400 shrink-0" />
-                    <span className="truncate">{todayFormatted}</span>
-                  </div>
-                </div>
-
-                {/* 4. Position */}
-                <div className="flex flex-col justify-end gap-1.5">
-                  <label className="block text-xs uppercase font-bold text-slate-500 tracking-wide whitespace-nowrap">
-                    4. Position *
+              ) : (
+                <div className="space-y-1.5">
+                  <label className={labelClass} htmlFor="walkInNameInput">
+                    Walk-in Full Name *
                   </label>
                   <input
+                    id="walkInNameInput"
                     type="text"
                     required
-                    value={positionAtFiling}
-                    onChange={(e) => setPositionAtFiling(e.target.value)}
-                    placeholder="e.g. Nurse II, Midwife III"
-                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 font-semibold shadow-2xs focus:border-teal-700 focus:outline-hidden"
+                    value={walkInName}
+                    onBlur={() => markTouched('walkInName')}
+                    onChange={(e) => setWalkInName(e.target.value)}
+                    placeholder="e.g. Juan M. Dela Cruz"
+                    className={`${inputBaseClass} ${
+                      shouldShowError('walkInName') ? 'border-rose-400 bg-rose-50/40' : ''
+                    }`}
                   />
+                  {shouldShowError('walkInName') && (
+                    <p className="text-2xs font-semibold text-rose-600">{fieldErrors.walkInName}</p>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTIONS 1 TO 5: HEADER INFORMATION                            */}
+          {/* ============================================================== */}
+          <section className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+              <h3 className="text-2xs uppercase tracking-wider font-bold text-slate-800">
+                Sections 1–5 &bull; Employee &amp; Agency Header
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowSalaryField((v) => !v)}
+                className="inline-flex items-center gap-1 text-2xs font-semibold text-slate-500 hover:text-teal-800 transition-colors"
+              >
+                {showSalaryField ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                {showSalaryField ? 'Hide 5. Salary' : 'Show 5. Salary (Optional)'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
+              {/* 1. Office / Agency */}
+              <div className="space-y-1.5">
+                <label className={labelClass}>1. Office / Department</label>
+                <div title={settings.office_name} className={readOnlyBoxClass}>
+                  <Building className="h-4 w-4 text-slate-400 shrink-0" />
+                  <span className="truncate">{settings.office_name}</span>
                 </div>
               </div>
 
-              {/* Balance Badge if registered applicant */}
-              {effectiveApplicantProfile && (
-                <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-2xs text-slate-600">
-                  <span>Current Available Balances:</span>
-                  <div className="flex gap-3 font-mono font-medium">
-                    <span>
-                      Vacation: <strong className="text-teal-900">{effectiveApplicantProfile.vacation_credits.toFixed(2)}</strong>
-                    </span>
-                    <span>
-                      Sick: <strong className="text-emerald-800">{effectiveApplicantProfile.sick_credits.toFixed(2)}</strong>
-                    </span>
-                    <span>
-                      Special Emergency: <strong className="text-amber-800">{effectiveApplicantProfile.emergency_credits.toFixed(2)}</strong>
+              {/* 2. Name (Last, First, Middle) */}
+              <div className="space-y-1.5">
+                <label className={labelClass}>2. Name (Last, First, Middle)</label>
+                <div
+                  title={formatLastFirst(effectiveEmployeeName) || 'Applicant Name'}
+                  className={readOnlyBoxClass}
+                >
+                  <User className="h-4 w-4 text-slate-400 shrink-0" />
+                  <span className="truncate">
+                    {formatLastFirst(effectiveEmployeeName) || 'Applicant Name'}
+                  </span>
+                </div>
+              </div>
+
+              {/* 3. Date of Filing */}
+              <div className="space-y-1.5">
+                <label className={labelClass}>3. Date of Filing</label>
+                <div className={readOnlyBoxClass}>
+                  <Calendar className="h-4 w-4 text-slate-400 shrink-0" />
+                  <span className="truncate">{todayFormatted}</span>
+                </div>
+              </div>
+
+              {/* 4. Position */}
+              <div className="space-y-1.5">
+                <label className={labelClass} htmlFor="positionAtFilingInput">
+                  4. Position *
+                </label>
+                <input
+                  id="positionAtFilingInput"
+                  type="text"
+                  required
+                  value={positionAtFiling}
+                  onBlur={() => markTouched('positionAtFiling')}
+                  onChange={(e) => setPositionOverride(e.target.value)}
+                  placeholder="e.g. Nurse II, Midwife III"
+                  className={`${inputBaseClass} ${
+                    shouldShowError('positionAtFiling') ? 'border-rose-400 bg-rose-50/40' : ''
+                  }`}
+                />
+                {shouldShowError('positionAtFiling') && (
+                  <p className="text-2xs font-semibold text-rose-600">
+                    {fieldErrors.positionAtFiling}
+                  </p>
+                )}
+              </div>
+
+              {/* 5. Salary (Optional / Hidden if not needed by MHO) */}
+              {showSalaryField && (
+                <div className="space-y-1.5">
+                  <label className={labelClass}>5. Salary (Optional)</label>
+                  <div className={readOnlyBoxClass}>
+                    <Banknote className="h-4 w-4 text-slate-400 shrink-0" />
+                    <span className="truncate font-mono">
+                      {monthlySalary !== null
+                        ? `PHP ${monthlySalary.toLocaleString('en-PH', { minimumFractionDigits: 2 })}`
+                        : 'Optional / Not Disclosed'}
                     </span>
                   </div>
                 </div>
               )}
+
+              {/* Assigned Barangay (Read-Only) */}
+              <div className="space-y-1.5">
+                <label className={labelClass}>Assigned Barangay</label>
+                <div className={readOnlyBoxClass}>
+                  <MapPin className="h-4 w-4 text-teal-600 shrink-0" />
+                  <span className="truncate">
+                    {(() => {
+                      const brgyId = effectiveApplicantProfile?.barangay_id
+                      if (!brgyId) return 'Unassigned / Central Office'
+                      return barangays.find((b) => b.id === brgyId)?.name || 'Assigned Station'
+                    })()}
+                  </span>
+                </div>
+              </div>
+
+              {/* Direct Supervisor (Read-Only) */}
+              <div className="space-y-1.5">
+                <label className={labelClass}>Direct Supervisor (7.B)</label>
+                <div className={readOnlyBoxClass}>
+                  <UserCheck className="h-4 w-4 text-slate-400 shrink-0" />
+                  <span className="truncate">
+                    {(() => {
+                      const supId = effectiveApplicantProfile?.supervisor_id
+                      if (!supId) return 'MHO Head (Direct)'
+                      return availableProfiles.find((p) => p.id === supId)?.full_name || 'Assigned Supervisor'
+                    })()}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* ============================================================== */}
+          {/* SECTION 6: DETAILS OF APPLICATION                              */}
+          {/* ============================================================== */}
+          <section className="rounded-xl border border-slate-200 overflow-hidden">
+            <div className="bg-slate-100 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-2xs uppercase tracking-wider font-bold text-slate-800">
+                Section 6 &bull; Details of Application
+              </h3>
+              {selectedTypeConfig && (
+                <LeaveTypeBadge codeOrName={selectedTypeConfig.code} showName={false} />
+              )}
             </div>
 
-            {/* Section 6.A: Type of Leave */}
-            <div className="space-y-3">
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider">
-                    6.A Type of Leave to be Availed of *
-                  </label>
-                  {selectedTypeConfig && (
-                    <LeaveTypeBadge codeOrName={selectedTypeConfig.code} showName={false} />
-                  )}
-                </div>
+            <div className="p-4 space-y-5">
+              {/* 6.A Type of Leave */}
+              <div className="space-y-2">
+                <label className={labelClass} htmlFor="leaveTypeSelect">
+                  6.A Type of Leave to be Availed of *
+                </label>
                 <select
+                  id="leaveTypeSelect"
                   value={leaveType}
                   onChange={(e) => setLeaveType(e.target.value as LeaveType)}
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 font-medium focus:border-teal-700 focus:bg-white focus:outline-hidden"
+                  className={inputBaseClass}
                 >
                   {leaveTypes.map((t) => (
                     <option key={t.code} value={t.code}>
@@ -681,327 +952,632 @@ export const LeaveFilingPage: React.FC = () => {
                   ))}
                 </select>
                 {selectedTypeConfig?.legal_basis && (
-                  <p className="mt-1 text-2xs text-slate-500 italic">
+                  <p className="text-2xs text-slate-500 italic">
                     Legal Basis: {selectedTypeConfig.legal_basis}
                   </p>
                 )}
                 {selectedTypeConfig?.requires_advance_filing && (
-                  <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900 flex items-start gap-2">
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900 flex items-start gap-2">
                     <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
                     <div>
-                      <span className="font-bold">Advance Filing Notice Requirement:</span>{' '}
-                      This leave must be filed at least {selectedTypeConfig.min_advance_days} days before the start date. Earliest start date:{' '}
-                      <strong className="underline">{minStartDate}</strong>.
+                      <span className="font-bold">5-Day Advance Filing Notice:</span>{' '}
+                      {selectedTypeConfig.name} must be filed at least{' '}
+                      {selectedTypeConfig.min_advance_days} calendar days before the start date.
+                      Earliest allowed start date: <strong className="underline">{minStartDate}</strong>.
                     </div>
+                  </div>
+                )}
+
+                {leaveType === 'OTHER' && (
+                  <div className="space-y-1.5 pt-1">
+                    <label className={labelClass} htmlFor="otherLeaveTypeInput">
+                      Specific Leave Category *
+                    </label>
+                    <input
+                      id="otherLeaveTypeInput"
+                      type="text"
+                      required
+                      value={otherLeaveType}
+                      onBlur={() => markTouched('otherLeaveType')}
+                      onChange={(e) => setOtherLeaveType(e.target.value)}
+                      placeholder="e.g. Special Leave Benefit..."
+                      className={`${inputBaseClass} ${
+                        shouldShowError('otherLeaveType') ? 'border-rose-400 bg-rose-50/40' : ''
+                      }`}
+                    />
+                    {shouldShowError('otherLeaveType') && (
+                      <p className="text-2xs font-semibold text-rose-600">
+                        {fieldErrors.otherLeaveType}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
 
-              {leaveType === 'OTHER' && (
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Specific Leave Category *</label>
-                  <input
-                    type="text"
-                    required
-                    value={otherLeaveType}
-                    onChange={(e) => setOtherLeaveType(e.target.value)}
-                    placeholder="e.g. Special Leave Benefit..."
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-hidden"
-                  />
-                </div>
-              )}
-            </div>
+              {/* 6.B Details of Leave */}
+              <div className="border-t border-slate-200 pt-4 space-y-3">
+                <span className="text-2xs uppercase tracking-wider font-bold text-slate-800 block">
+                  6.B Details of Leave
+                </span>
 
-            {/* Section 6.B: Details of Leave (Conditional per Form 6 Rules) */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3.5">
-              <span className="text-2xs uppercase tracking-wider font-bold text-slate-800 block border-b border-slate-200 pb-1.5">
-                6.B Details of Leave (Specific Circumstances)
-              </span>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                  {/* VL / FL / SPL */}
+                  {isVLorSPL && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                      <div className="space-y-1.5">
+                        <span className={labelClass}>Location *</span>
+                        <div className="h-10 flex items-center gap-4 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800">
+                          <label className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                            <input
+                              type="radio"
+                              name="detailLocation"
+                              value="within_philippines"
+                              checked={detailLocation === 'within_philippines'}
+                              onChange={() => setDetailLocation('within_philippines')}
+                              className="text-teal-700 accent-teal-700"
+                            />
+                            Within the Philippines
+                          </label>
+                          <label className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                            <input
+                              type="radio"
+                              name="detailLocation"
+                              value="abroad"
+                              checked={detailLocation === 'abroad'}
+                              onChange={() => setDetailLocation('abroad')}
+                              className="text-teal-700 accent-teal-700"
+                            />
+                            Abroad
+                          </label>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className={labelClass} htmlFor="detailSpecifyLocation">
+                          Specify Location / Destination *
+                        </label>
+                        <input
+                          id="detailSpecifyLocation"
+                          type="text"
+                          required
+                          value={detailSpecify}
+                          onBlur={() => markTouched('detailSpecify')}
+                          onChange={(e) => setDetailSpecify(e.target.value)}
+                          placeholder={
+                            detailLocation === 'within_philippines'
+                              ? 'e.g. Davao City, Cagayan de Oro'
+                              : 'e.g. Tokyo, Japan'
+                          }
+                          className={`${inputBaseClass} ${
+                            shouldShowError('detailSpecify') ? 'border-rose-400 bg-rose-50/40' : ''
+                          }`}
+                        />
+                        {shouldShowError('detailSpecify') && (
+                          <p className="text-2xs font-semibold text-rose-600">
+                            {fieldErrors.detailSpecify}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
-              {/* Vacation / Forced / Special Privilege Leave */}
-              {isVLorSPL && (
-                <div className="space-y-3">
-                  <div className="flex gap-4 text-xs font-medium text-slate-800">
-                    <label className="flex items-center gap-1.5 cursor-pointer">
+                  {/* Sick Leave */}
+                  {isSL && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                      <div className="space-y-1.5">
+                        <span className={labelClass}>Medical Care Type *</span>
+                        <div className="h-10 flex items-center gap-4 px-3 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800">
+                          <label className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                            <input
+                              type="radio"
+                              name="detailCareType"
+                              value="in_hospital"
+                              checked={detailCareType === 'in_hospital'}
+                              onChange={() => setDetailCareType('in_hospital')}
+                              className="text-teal-700 accent-teal-700"
+                            />
+                            In Hospital
+                          </label>
+                          <label className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                            <input
+                              type="radio"
+                              name="detailCareType"
+                              value="out_patient"
+                              checked={detailCareType === 'out_patient'}
+                              onChange={() => setDetailCareType('out_patient')}
+                              className="text-teal-700 accent-teal-700"
+                            />
+                            Out Patient
+                          </label>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className={labelClass} htmlFor="detailIllnessInput">
+                          Specify Illness / Diagnosis *
+                        </label>
+                        <input
+                          id="detailIllnessInput"
+                          type="text"
+                          required
+                          value={detailIllness}
+                          onBlur={() => markTouched('detailIllness')}
+                          onChange={(e) => setDetailIllness(e.target.value)}
+                          placeholder="e.g. Acute Upper Respiratory Tract Infection"
+                          className={`${inputBaseClass} ${
+                            shouldShowError('detailIllness') ? 'border-rose-400 bg-rose-50/40' : ''
+                          }`}
+                        />
+                        {shouldShowError('detailIllness') && (
+                          <p className="text-2xs font-semibold text-rose-600">
+                            {fieldErrors.detailIllness}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SLBW */}
+                  {isSLBW && (
+                    <div className="space-y-1.5">
+                      <label className={labelClass} htmlFor="slbwIllnessInput">
+                        Illness / Gynecological Disorder *
+                      </label>
                       <input
-                        type="radio"
-                        name="detailLocation"
-                        value="within_philippines"
-                        checked={detailLocation === 'within_philippines'}
-                        onChange={() => setDetailLocation('within_philippines')}
-                        className="text-teal-700 accent-teal-700"
+                        id="slbwIllnessInput"
+                        type="text"
+                        required
+                        value={detailIllness}
+                        onBlur={() => markTouched('detailIllness')}
+                        onChange={(e) => setDetailIllness(e.target.value)}
+                        placeholder="Specify gynecological disorder / surgical procedure..."
+                        className={`${inputBaseClass} ${
+                          shouldShowError('detailIllness') ? 'border-rose-400 bg-rose-50/40' : ''
+                        }`}
                       />
-                      Within the Philippines
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      {shouldShowError('detailIllness') && (
+                        <p className="text-2xs font-semibold text-rose-600">
+                          {fieldErrors.detailIllness}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Study Leave */}
+                  {isStudy && (
+                    <div className="space-y-1.5">
+                      <label className={labelClass} htmlFor="studyPurposeSelect">
+                        Study Leave Purpose *
+                      </label>
+                      <select
+                        id="studyPurposeSelect"
+                        value={detailStudyPurpose}
+                        onChange={(e) =>
+                          setDetailStudyPurpose(
+                            e.target.value as 'masters_completion' | 'bar_board_review'
+                          )
+                        }
+                        className={inputBaseClass}
+                      >
+                        <option value="masters_completion">Completion of Master&apos;s Degree</option>
+                        <option value="bar_board_review">BAR / Board Examination Review</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {/* OTHER */}
+                  {isOther && (
+                    <div className="space-y-1.5">
+                      <label className={labelClass} htmlFor="otherSpecifyInput">
+                        Specific Details / Justification *
+                      </label>
                       <input
-                        type="radio"
-                        name="detailLocation"
-                        value="abroad"
-                        checked={detailLocation === 'abroad'}
-                        onChange={() => setDetailLocation('abroad')}
-                        className="text-teal-700 accent-teal-700"
+                        id="otherSpecifyInput"
+                        type="text"
+                        required
+                        value={detailSpecify}
+                        onBlur={() => markTouched('detailSpecify')}
+                        onChange={(e) => setDetailSpecify(e.target.value)}
+                        placeholder="Provide required details..."
+                        className={`${inputBaseClass} ${
+                          shouldShowError('detailSpecify') ? 'border-rose-400 bg-rose-50/40' : ''
+                        }`}
                       />
-                      Abroad
-                    </label>
-                  </div>
-                  <div>
-                    <label className="block text-2xs font-semibold text-slate-700 mb-1">
-                      Specify Location / Destination *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={detailSpecify}
-                      onChange={(e) => setDetailSpecify(e.target.value)}
-                      placeholder={
-                        detailLocation === 'within_philippines'
-                          ? 'e.g. Davao City, Cagayan de Oro'
-                          : 'e.g. Tokyo, Japan'
-                      }
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
-                    />
-                  </div>
-                </div>
-              )}
+                      {shouldShowError('detailSpecify') && (
+                        <p className="text-2xs font-semibold text-rose-600">
+                          {fieldErrors.detailSpecify}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
-              {/* Sick Leave */}
-              {isSL && (
-                <div className="space-y-3">
-                  <div className="flex gap-4 text-xs font-medium text-slate-800">
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="detailCareType"
-                        value="in_hospital"
-                        checked={detailCareType === 'in_hospital'}
-                        onChange={() => setDetailCareType('in_hospital')}
-                        className="text-teal-700 accent-teal-700"
-                      />
-                      In Hospital (Specify Illness)
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="detailCareType"
-                        value="out_patient"
-                        checked={detailCareType === 'out_patient'}
-                        onChange={() => setDetailCareType('out_patient')}
-                        className="text-teal-700 accent-teal-700"
-                      />
-                      Out Patient (Specify Illness)
-                    </label>
-                  </div>
-                  <div>
-                    <label className="block text-2xs font-semibold text-slate-700 mb-1">
-                      Illness / Diagnosis *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={detailIllness}
-                      onChange={(e) => setDetailIllness(e.target.value)}
-                      placeholder="e.g. Acute Upper Respiratory Tract Infection, Dengue..."
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Special Leave Benefits for Women */}
-              {isSLBW && (
-                <div>
-                  <label className="block text-2xs font-semibold text-slate-700 mb-1">
-                    Illness / Gynecological Disorder *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={detailIllness}
-                    onChange={(e) => setDetailIllness(e.target.value)}
-                    placeholder="Specify gynecological disorder / surgery details..."
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
-                  />
-                </div>
-              )}
-
-              {/* Study Leave */}
-              {isStudy && (
-                <div>
-                  <label className="block text-2xs font-semibold text-slate-700 mb-1">
-                    Study Purpose *
-                  </label>
-                  <select
-                    value={detailStudyPurpose}
-                    onChange={(e) => setDetailStudyPurpose(e.target.value as 'masters_completion' | 'bar_board_review')}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
-                  >
-                    <option value="masters_completion">Completion of Master's Degree</option>
-                    <option value="bar_board_review">BAR / Board Examination Review</option>
-                  </select>
-                </div>
-              )}
-
-              {/* Other Purpose (Monetization / Terminal) */}
-              <div>
-                <label className="block text-2xs font-semibold text-slate-700 mb-1">
-                  Other Purpose (Optional)
-                </label>
-                <select
-                  value={detailOtherPurpose}
-                  onChange={(e) => setDetailOtherPurpose(e.target.value as '' | 'monetization' | 'terminal_leave')}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
-                >
-                  <option value="">None / Standard Leave</option>
-                  <option value="monetization">Monetization of Leave Credits</option>
-                  <option value="terminal_leave">Terminal Leave</option>
-                </select>
-              </div>
-
-              {/* Generic specify for OTHER or other categories */}
-              {isOther && (
-                <div>
-                  <label className="block text-2xs font-semibold text-slate-700 mb-1">
-                    Specific Details / Justification *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={detailSpecify}
-                    onChange={(e) => setDetailSpecify(e.target.value)}
-                    placeholder="Provide required details..."
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Section 6.C: Inclusive Dates & Working Days */}
-            <div className="space-y-3">
-              <span className="text-2xs uppercase tracking-wider font-bold text-slate-800 block">
-                6.C Inclusive Dates & Number of Working Days
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Start Date *</label>
-                  <input
-                    type="date"
-                    required
-                    min={selectedTypeConfig?.requires_advance_filing ? minStartDate : undefined}
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className={`w-full rounded-xl border px-3 py-1.5 text-xs text-slate-900 focus:outline-hidden ${
-                      isTooEarlyForAdvanceNotice
-                        ? 'border-red-400 bg-red-50 focus:border-red-500'
-                        : 'border-slate-300 bg-slate-50 focus:border-teal-700 focus:bg-white'
-                    }`}
-                  />
-                  {isTooEarlyForAdvanceNotice && (
-                    <p className="mt-1 text-2xs font-semibold text-red-600">
-                      Cannot start earlier than {minStartDate} ({selectedTypeConfig?.min_advance_days || 5} days advance notice required).
+                  {/* Statutory / other leave types note */}
+                  {!isVLorSPL && !isSL && !isSLBW && !isStudy && !isOther && (
+                    <p className="text-2xs text-slate-600">
+                      No additional Section 6.B location or illness sub-fields are required for{' '}
+                      <strong className="text-slate-900">
+                        {selectedTypeConfig?.name || leaveType}
+                      </strong>
+                      . Attach supporting statutory documents upon submission if applicable.
                     </p>
                   )}
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">End Date *</label>
-                  <input
-                    type="date"
-                    required
-                    min={startDate || (selectedTypeConfig?.requires_advance_filing ? minStartDate : undefined)}
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-hidden"
-                  />
-                </div>
-              </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                  <Clock className="h-3.5 w-3.5 text-teal-700" />
-                  Working Days (Excluding Weekends):
-                </span>
-                <span className={`font-bold text-sm ${totalDays > 0 ? 'text-teal-900' : 'text-slate-400'}`}>
-                  {totalDays} day(s)
-                </span>
-              </div>
-            </div>
-
-            {/* Section 6.D: Commutation */}
-            <div>
-              <span className="text-2xs uppercase tracking-wider font-bold text-slate-800 block mb-1.5">
-                6.D Commutation
-              </span>
-              <div className="flex gap-5 text-xs font-medium text-slate-800">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="commutation"
-                    value="not_requested"
-                    checked={commutation === 'not_requested'}
-                    onChange={() => setCommutation('not_requested')}
-                    className="text-teal-700 accent-teal-700"
-                  />
-                  Not Requested
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="commutation"
-                    value="requested"
-                    checked={commutation === 'requested'}
-                    onChange={() => setCommutation('requested')}
-                    className="text-teal-700 accent-teal-700"
-                  />
-                  Requested
-                </label>
-              </div>
-            </div>
-
-            {/* Live DSS Advisory Evaluation (Restricted to Management: Admin / Head) */}
-            {startDate && endDate && ['MHO_ADMIN', 'MHO_HEAD'].includes(currentUser?.role) && (
-              <DssAdvisoryCard
-                viewModel={dssViewModel}
-                isLoading={isDssLoading}
-                isAdmin={currentUser?.role === 'MHO_ADMIN'}
-              />
-            )}
-
-            {/* Remarks / Justification */}
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Additional Remarks / Notes (Optional)
-              </label>
-              <textarea
-                rows={2}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Optional notes or remarks..."
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-hidden"
-              />
-            </div>
-
-            {/* Submit Button & Inline Notice */}
-            <div className="space-y-2">
-              {isTooEarlyForAdvanceNotice && (
-                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 flex items-start gap-2">
-                  <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold">Filing Blocked:</span> This leave type requires at least{' '}
-                    {selectedTypeConfig?.min_advance_days || 5} days advance notice. Earliest allowed start date is{' '}
-                    <strong>{minStartDate}</strong>.
+                  {/* Other Purpose (Monetization / Terminal Leave) */}
+                  <div className="space-y-1.5">
+                    <label className={labelClass} htmlFor="otherPurposeSelect">
+                      Other Purpose (Optional)
+                    </label>
+                    <select
+                      id="otherPurposeSelect"
+                      value={detailOtherPurpose}
+                      onChange={(e) =>
+                        setDetailOtherPurpose(
+                          e.target.value as '' | 'monetization' | 'terminal_leave'
+                        )
+                      }
+                      className={inputBaseClass}
+                    >
+                      <option value="">None / Standard Leave</option>
+                      <option value="monetization">Monetization of Leave Credits</option>
+                      <option value="terminal_leave">Terminal Leave</option>
+                    </select>
                   </div>
                 </div>
-              )}
+              </div>
 
+              {/* 6.C Working Days & Inclusive Dates + 6.D Commutation */}
+              <div className="border-t border-slate-200 pt-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {/* 6.C */}
+                <div className="lg:col-span-8 space-y-2">
+                  <span className="text-2xs uppercase tracking-wider font-bold text-slate-800 block">
+                    6.C Number of Working Days Applied For &amp; Inclusive Dates
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                    <div className="space-y-1.5">
+                      <label className={labelClass} htmlFor="startDateInput">
+                        Start Date *
+                      </label>
+                      <input
+                        id="startDateInput"
+                        type="date"
+                        required
+                        min={selectedTypeConfig?.requires_advance_filing ? minStartDate : undefined}
+                        value={startDate}
+                        onBlur={() => markTouched('startDate')}
+                        onChange={(e) => setStartDate(e.target.value)}
+                        className={`${inputBaseClass} ${
+                          shouldShowError('startDate') || isTooEarlyForAdvanceNotice
+                            ? 'border-rose-400 bg-rose-50/40'
+                            : ''
+                        }`}
+                      />
+                      {(shouldShowError('startDate') || isTooEarlyForAdvanceNotice) &&
+                        fieldErrors.startDate && (
+                          <p className="text-2xs font-semibold text-rose-600">
+                            {fieldErrors.startDate}
+                          </p>
+                        )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className={labelClass} htmlFor="endDateInput">
+                        End Date *
+                      </label>
+                      <input
+                        id="endDateInput"
+                        type="date"
+                        required
+                        min={
+                          startDate ||
+                          (selectedTypeConfig?.requires_advance_filing ? minStartDate : undefined)
+                        }
+                        value={endDate}
+                        onBlur={() => markTouched('endDate')}
+                        onChange={(e) => setEndDate(e.target.value)}
+                        className={`${inputBaseClass} ${
+                          shouldShowError('endDate') ? 'border-rose-400 bg-rose-50/40' : ''
+                        }`}
+                      />
+                      {shouldShowError('endDate') && (
+                        <p className="text-2xs font-semibold text-rose-600">
+                          {fieldErrors.endDate}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <span className={labelClass}>Working Days</span>
+                      <div className="h-10 px-3 rounded-lg border border-slate-300 bg-slate-50 flex items-center justify-between shadow-2xs">
+                        <span className="flex items-center gap-1.5 text-slate-600 text-2xs font-medium">
+                          <Clock className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+                          <span>Total</span>
+                        </span>
+                        <span
+                          className={`font-bold text-sm ${
+                            totalDays > 0 ? 'text-teal-900' : 'text-slate-400'
+                          }`}
+                        >
+                          {totalDays} day(s)
+                        </span>
+                      </div>
+                      {shouldShowError('workingDays') && (
+                        <p className="text-2xs font-semibold text-rose-600">
+                          {fieldErrors.workingDays}
+                        </p>
+                      )}
+                      {fieldErrors.balance && (
+                        <p className="text-2xs font-semibold text-rose-600">
+                          {fieldErrors.balance}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 6.D Commutation */}
+                <div className="lg:col-span-4 space-y-2">
+                  <span className="text-2xs uppercase tracking-wider font-bold text-slate-800 block">
+                    6.D Commutation
+                  </span>
+                  <div className="space-y-1.5">
+                    <span className={labelClass}>Request Status *</span>
+                    <div className="h-10 px-3 rounded-lg border border-slate-300 bg-white flex items-center gap-4 text-xs font-medium text-slate-800 shadow-2xs">
+                      <label className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                        <input
+                          type="radio"
+                          name="commutation"
+                          value="not_requested"
+                          checked={commutation === 'not_requested'}
+                          onChange={() => setCommutation('not_requested')}
+                          className="text-teal-700 accent-teal-700"
+                        />
+                        Not Requested
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                        <input
+                          type="radio"
+                          name="commutation"
+                          value="requested"
+                          checked={commutation === 'requested'}
+                          onChange={() => setCommutation('requested')}
+                          className="text-teal-700 accent-teal-700"
+                        />
+                        Requested
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Additional Remarks */}
+              <div className="border-t border-slate-200 pt-4 space-y-1.5">
+                <label className={labelClass} htmlFor="remarksTextarea">
+                  Applicant Remarks / Notes (Optional)
+                </label>
+                <textarea
+                  id="remarksTextarea"
+                  rows={2}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Optional supporting notes or hand-over instructions..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-hidden focus:ring-2 focus:ring-teal-700/15"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Live DSS Advisory Evaluation (Management Preview) */}
+          {startDate && endDate && ['MHO_ADMIN', 'MHO_HEAD'].includes(currentUser?.role) && (
+            <DssAdvisoryCard
+              viewModel={dssViewModel}
+              isLoading={isDssLoading}
+              isAdmin={currentUser?.role === 'MHO_ADMIN'}
+            />
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTION 7: ACTION ON APPLICATION (READ-ONLY FOR APPLICANT)     */}
+          {/* ============================================================== */}
+          <section className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50/40">
+            <div className="bg-slate-100 px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-2xs uppercase tracking-wider font-bold text-slate-800">
+                Section 7 &bull; Action on Application
+              </h3>
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 px-2.5 py-0.5 text-3xs font-semibold text-slate-600">
+                <Lock className="h-3 w-3" />
+                Read-Only for Applicant (Filled by HRMO / Supervisor / MHO Head)
+              </span>
+            </div>
+
+            <div className="p-4 space-y-4">
+              {/* 7.A Certification of Leave Credits */}
+              <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <span className="text-2xs font-bold uppercase tracking-wider text-slate-700">
+                    7.A Certification of Leave Credits
+                  </span>
+                  <span className="text-3xs text-slate-500">
+                    As of {creditsPreview ? creditsPreview.asOf : todayIso}
+                  </span>
+                </div>
+                <div className="p-3">
+                  {creditsPreview ? (
+                    <table className="w-full text-center border-collapse text-2xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                          <th className="py-1.5 px-2 text-left">Leave Particulars</th>
+                          <th className="py-1.5 px-2">Vacation Leave</th>
+                          <th className="py-1.5 px-2">Sick Leave</th>
+                          <th className="py-1.5 px-2 bg-slate-100">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-800">
+                        <tr>
+                          <td className="py-1.5 px-2 text-left font-medium text-slate-600">
+                            Total Earned
+                          </td>
+                          <td className="py-1.5 px-2 font-mono">
+                            {creditsPreview.vlEarned.toFixed(2)}
+                          </td>
+                          <td className="py-1.5 px-2 font-mono">
+                            {creditsPreview.slEarned.toFixed(2)}
+                          </td>
+                          <td className="py-1.5 px-2 font-mono font-semibold bg-slate-50/70">
+                            {creditsPreview.totalEarned.toFixed(2)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-1.5 px-2 text-left font-medium text-slate-600">
+                            Less this application
+                          </td>
+                          <td className="py-1.5 px-2 font-mono text-rose-600">
+                            {creditsPreview.vlLess.toFixed(2)}
+                          </td>
+                          <td className="py-1.5 px-2 font-mono text-rose-600">
+                            {creditsPreview.slLess.toFixed(2)}
+                          </td>
+                          <td className="py-1.5 px-2 font-mono font-semibold text-rose-700 bg-slate-50/70">
+                            {creditsPreview.totalLess.toFixed(2)}
+                          </td>
+                        </tr>
+                        <tr className="font-bold bg-teal-50/40 text-teal-950">
+                          <td className="py-1.5 px-2 text-left text-teal-900">Balance</td>
+                          <td className="py-1.5 px-2 font-mono">
+                            {creditsPreview.vlBalance.toFixed(2)}
+                          </td>
+                          <td className="py-1.5 px-2 font-mono">
+                            {creditsPreview.slBalance.toFixed(2)}
+                          </td>
+                          <td className="py-1.5 px-2 font-mono text-teal-900 bg-teal-100/50">
+                            {creditsPreview.totalBalance.toFixed(2)}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="text-2xs text-slate-500 italic py-2">
+                      Walk-in applicant: leave credit balance certification is maintained offline by HRMO.
+                    </div>
+                  )}
+                  <div className="mt-2 pt-2 border-t border-slate-100 flex justify-end text-right">
+                    <div>
+                      <div className="font-bold text-slate-700 text-2xs uppercase">
+                        {settings.hrmo_name}
+                      </div>
+                      <div className="text-3xs text-slate-500">{settings.hrmo_title}</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 7.B Recommendation & 7.C / 7.D Approval/Disapproval (Read-Only Preview) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* 7.B Recommendation */}
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5 opacity-85">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <span className="text-2xs font-bold uppercase tracking-wider text-slate-700">
+                      7.B Recommendation
+                    </span>
+                    <span className="text-3xs text-slate-400">Direct Supervisor</span>
+                  </div>
+                  <div className="space-y-1.5 text-2xs text-slate-500">
+                    <label className="flex items-center gap-2 cursor-not-allowed">
+                      <input type="checkbox" disabled className="rounded border-slate-300" />
+                      <span>For approval</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-not-allowed">
+                      <input type="checkbox" disabled className="rounded border-slate-300" />
+                      <span>For disapproval due to: ______________________</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* 7.C & 7.D */}
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5 opacity-85">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <span className="text-2xs font-bold uppercase tracking-wider text-slate-700">
+                      7.C Approved For / 7.D Disapproved Due To
+                    </span>
+                    <span className="text-3xs text-slate-400">MHO Head / OIC</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 text-2xs text-slate-500">
+                    <div className="space-y-1">
+                      <div className="font-semibold text-slate-600">7.C Approved for:</div>
+                      <div>____ days with pay</div>
+                      <div>____ days without pay</div>
+                      <div>____ others (Specify)</div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="font-semibold text-slate-600">7.D Disapproved due to:</div>
+                      <div className="border-b border-slate-200 pt-3" />
+                      <div className="border-b border-slate-200 pt-3" />
+                    </div>
+                  </div>
+                  <div className="pt-1 text-right">
+                    <div className="font-bold text-slate-700 text-2xs uppercase">
+                      {settings.mho_name}
+                    </div>
+                    <div className="text-3xs text-slate-500">{settings.mho_title}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* ============================================================== */}
+          {/* STICKY SUBMIT BAR                                              */}
+          {/* ============================================================== */}
+          <div className="sticky bottom-3 z-20 rounded-2xl border border-slate-200 bg-white/95 backdrop-blur-sm px-4 py-3 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                <span>Applied Duration:</span>
+                <span className="font-bold text-teal-800">{totalDays} working day(s)</span>
+                {holidayDates.length > 0 && (
+                  <span className="text-3xs text-slate-500">(weekends &amp; holidays excluded)</span>
+                )}
+              </div>
+              {isTooEarlyForAdvanceNotice ? (
+                <p className="text-2xs font-semibold text-rose-600">
+                  Blocked: {selectedTypeConfig?.min_advance_days || 5}-day advance notice required
+                  (earliest {minStartDate}).
+                </p>
+              ) : fieldErrors.balance ? (
+                <p className="text-2xs font-semibold text-rose-600">{fieldErrors.balance}</p>
+              ) : (
+                <p className="text-2xs text-slate-500">
+                  Fields marked with * are required under CS Form No. 6 (Revised 2020).
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => handleSubmit(e, 'DRAFT')}
+                disabled={
+                  isSubmitting ||
+                  isInitialLoading ||
+                  totalDays <= 0 ||
+                  isTooEarlyForAdvanceNotice ||
+                  Boolean(fieldErrors.balance)
+                }
+                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+              >
+                Save as Draft
+              </button>
               <button
                 type="submit"
-                disabled={isSubmitting || isInitialLoading || totalDays <= 0 || isTooEarlyForAdvanceNotice}
-                className="w-full flex items-center justify-center gap-2 rounded-full bg-teal-700 px-5 py-3 text-xs font-semibold text-white shadow-soft hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                disabled={
+                  isSubmitting ||
+                  isInitialLoading ||
+                  totalDays <= 0 ||
+                  isTooEarlyForAdvanceNotice ||
+                  Boolean(fieldErrors.balance)
+                }
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-teal-700 px-6 py-2.5 text-xs font-semibold text-white shadow-soft hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
               >
                 {isSubmitting ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Submitting Application...
+                    Submitting...
                   </>
                 ) : (
                   <>
@@ -1011,11 +1587,24 @@ export const LeaveFilingPage: React.FC = () => {
                 )}
               </button>
             </div>
-          </form>
-        </div>
+          </div>
+        </form>
       </div>
     </div>
   )
+}
+
+function parseDssFromColumnSafe(
+  recommendation: string,
+  reason: string,
+  ctx: {
+    leaveTypeName: string
+    startDate: string
+    endDate: string
+    requestedDays: number
+  }
+) {
+  return parseDssFromRpc(recommendation, reason, ctx)
 }
 
 export default LeaveFilingPage

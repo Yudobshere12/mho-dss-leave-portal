@@ -14,6 +14,8 @@ import { LeaveFilingPage } from './pages/leaves/LeaveFilingPage'
 import { ApprovalQueueScreen } from './pages/leaves/ApprovalQueueScreen'
 import { LeaveMonitorHub } from './pages/admin/LeaveMonitorHub'
 import { PersonnelDirectoryScreen } from './pages/admin/PersonnelDirectoryScreen'
+import { PersonnelByBarangayScreen } from './pages/admin/PersonnelByBarangayScreen'
+import { DelegationScreen } from './pages/admin/DelegationScreen'
 import { UserManagementScreen } from './pages/admin/UserManagementScreen'
 import { AuditLogsScreen } from './pages/reports/AuditLogsScreen'
 
@@ -107,6 +109,26 @@ export function App() {
                   element={
                     <ProtectedRoute requiredRoute="/admin/personnel">
                       <PersonnelDirectoryScreen />
+                    </ProtectedRoute>
+                  }
+                />
+
+                {/* Personnel by Barangay - MHO_ADMIN, MHO_HEAD */}
+                <Route
+                  path="/admin/personnel-by-barangay"
+                  element={
+                    <ProtectedRoute requiredRoute="/admin/personnel-by-barangay">
+                      <PersonnelByBarangayScreen />
+                    </ProtectedRoute>
+                  }
+                />
+
+                {/* Acting Head Delegation - MHO_ADMIN, MHO_HEAD */}
+                <Route
+                  path="/admin/delegation"
+                  element={
+                    <ProtectedRoute requiredRoute="/admin/delegation">
+                      <DelegationScreen />
                     </ProtectedRoute>
                   }
                 />

@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   X,
   FileText,
@@ -9,19 +9,39 @@ import {
   XCircle,
   Clock,
   FileCheck,
+  MapPin,
+  Download,
+  Send,
+  Ban,
+  Loader2,
 } from 'lucide-react'
 import { LeaveTypeBadge } from './LeaveTypeBadge'
 import { DssBadge } from './DssBadge'
 import { DssAdvisoryCard } from './DssAdvisoryCard'
+import { LeaveStatusTimeline } from './LeaveStatusTimeline'
 import { parseDssFromColumn } from '../lib/dssPresenter'
+import { downloadCsForm6Pdf } from '../lib/leavePdf'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../context/AuthContext'
+import { useDevRole } from '../context/DevRoleContext'
+import {
+  normalizeLeaveStatus,
+  getLeaveStatusLabel,
+  getLeaveStatusBadgeClass,
+  isCancellableBeforeApproval,
+  useApprovalAuthority,
+} from '../lib/leaveStatus'
 import type { Database, CreditsSnapshot } from '../types/database.types'
 
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
+type ApprovalLog = Database['public']['Tables']['approval_logs']['Row']
 
 interface CSForm6DetailModalProps {
   application: LeaveApplication | null
   isOpen: boolean
   onClose: () => void
+  onUpdated?: () => void
+  barangayName?: string | null
   officeName?: string
   hrmoName?: string
   hrmoTitle?: string
@@ -33,13 +53,100 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
   application,
   isOpen,
   onClose,
+  onUpdated,
+  barangayName,
   officeName = 'Office of the Municipal Health',
   hrmoName = 'Catherine C. Gatchalian',
   hrmoTitle = 'MGDH I - HRMO',
   mhoName = 'Joanne Marie V. Dueñas',
   mhoTitle = 'Municipal Health Officer',
 }) => {
+  const { user: authUser, role: authRole, refreshProfile } = useAuth()
+  const { currentUser, availableProfiles } = useDevRole()
+  const activeUserId = authUser?.id || currentUser.id
+  const activeRole = authRole || currentUser.role
+  const { isActiveDelegate } = useApprovalAuthority(activeUserId, activeRole, availableProfiles)
+
+  const [approvalLogs, setApprovalLogs] = useState<ApprovalLog[]>([])
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let isMounted = true
+    async function loadLogs() {
+      if (!isOpen || !application) {
+        if (isMounted) setApprovalLogs([])
+        return
+      }
+      try {
+        const { data, error } = await supabase
+          .from('approval_logs')
+          .select('*')
+          .eq('application_id', application.id)
+          .order('timestamp', { ascending: true })
+
+        if (!error && data && isMounted) {
+          setApprovalLogs(data)
+        }
+      } catch {
+        if (isMounted) setApprovalLogs([])
+      }
+    }
+    loadLogs()
+    return () => {
+      isMounted = false
+    }
+  }, [isOpen, application])
+
   if (!isOpen || !application) return null
+
+  const normStatus = normalizeLeaveStatus(application.status)
+  const isOwnerOrFiler =
+    application.user_id === activeUserId || application.created_by_admin_id === activeUserId
+  const canSubmitDraft = normStatus === 'DRAFT' && isOwnerOrFiler
+  const canCancelBeforeApproval = isCancellableBeforeApproval(normStatus) && isOwnerOrFiler
+  const canCancelApproved =
+    normStatus === 'APPROVED' &&
+    (activeRole === 'MHO_HEAD' || activeRole === 'MHO_ADMIN' || isActiveDelegate)
+
+  const handleSubmitDraft = async () => {
+    setActionBusy(true)
+    setActionError(null)
+    try {
+      const { error } = await supabase.rpc('submit_draft_leave', {
+        p_leave_id: application.id,
+      })
+      if (error) throw new Error(error.message)
+      onUpdated?.()
+      onClose()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const handleCancelApplication = async () => {
+    setActionBusy(true)
+    setActionError(null)
+    try {
+      const { error } = await supabase.rpc('cancel_leave', {
+        p_leave_id: application.id,
+        p_reason:
+          normStatus === 'APPROVED'
+            ? 'Approved leave cancelled; credits restored.'
+            : 'Cancelled by applicant prior to approval.',
+      })
+      if (error) throw new Error(error.message)
+      refreshProfile().catch(console.error)
+      onUpdated?.()
+      onClose()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setActionBusy(false)
+    }
+  }
 
   const details = application.details || {}
   const snapshot = application.credits_snapshot as CreditsSnapshot | null
@@ -158,21 +265,31 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
               </span>
               <div className="h-10 px-3 rounded-lg bg-white border border-slate-300 flex items-center overflow-hidden shadow-2xs">
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-bold ${
-                    application.status === 'APPROVED'
-                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                      : application.status === 'REJECTED'
-                      ? 'bg-red-100 text-red-800 border border-red-300'
-                      : 'bg-amber-100 text-amber-800 border border-amber-300'
-                  }`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-bold ${getLeaveStatusBadgeClass(
+                    application.status
+                  )}`}
                 >
-                  {application.status === 'APPROVED' && <CheckCircle2 className="h-3 w-3" />}
-                  {application.status === 'REJECTED' && <XCircle className="h-3 w-3" />}
-                  {application.status === 'PENDING' && <Clock className="h-3 w-3" />}
-                  <span>{application.status}</span>
+                  {normStatus === 'APPROVED' && <CheckCircle2 className="h-3 w-3" />}
+                  {normStatus === 'DISAPPROVED' && <XCircle className="h-3 w-3" />}
+                  {!['APPROVED', 'DISAPPROVED'].includes(normStatus) && (
+                    <Clock className="h-3 w-3" />
+                  )}
+                  <span className="truncate">{getLeaveStatusLabel(application.status)}</span>
                 </span>
               </div>
             </div>
+
+            {barangayName && (
+              <div className="flex flex-col justify-end gap-1.5 sm:col-span-2">
+                <span className="block text-xs uppercase font-bold text-slate-500 tracking-wide whitespace-nowrap">
+                  Assigned Barangay
+                </span>
+                <div className="h-10 px-3 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold text-xs flex items-center gap-2 overflow-hidden shadow-2xs">
+                  <MapPin className="h-4 w-4 text-teal-600 shrink-0" />
+                  <span className="truncate">{barangayName}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Section 6: Details of Application */}
@@ -379,11 +496,11 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
               7.C & 7.D Final Executive Action
             </div>
             <div className="p-4 space-y-3">
-              {application.status === 'APPROVED' ? (
+              {normStatus === 'APPROVED' ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-950 space-y-2">
                   <div className="font-bold flex items-center gap-1.5 text-emerald-900">
                     <FileCheck className="h-4 w-4 text-emerald-600" />
-                    <span>7.D Approved Breakdown</span>
+                    <span>7.C Approved For Breakdown</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                     <div className="bg-white p-2 rounded-lg border border-emerald-200">
@@ -411,7 +528,7 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
                     </div>
                   )}
                 </div>
-              ) : application.status === 'REJECTED' ? (
+              ) : normStatus === 'DISAPPROVED' ? (
                 <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5 text-xs text-red-950 space-y-1.5">
                   <div className="font-bold flex items-center gap-1.5 text-red-900">
                     <XCircle className="h-4 w-4 text-red-600" />
@@ -421,9 +538,29 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
                     {application.disapproval_reason || application.admin_remarks || 'Not specified'}
                   </p>
                 </div>
+              ) : normStatus === 'CANCELLED' ? (
+                <div className="rounded-xl border border-slate-300 bg-slate-100 p-3.5 text-xs text-slate-700">
+                  This leave application has been <strong>CANCELLED</strong>.
+                </div>
               ) : (
                 <div className="text-slate-500 italic p-2 bg-slate-50 rounded-lg border border-slate-200">
-                  Application is currently PENDING review by the Municipal Health Officer.
+                  Current Stage: <strong>{getLeaveStatusLabel(application.status)}</strong>
+                </div>
+              )}
+
+              {/* Workflow Status Timeline & Approval Logs */}
+              <div className="pt-3 border-t border-slate-100">
+                <LeaveStatusTimeline
+                  status={application.status}
+                  recommendation={application.recommendation}
+                  logs={approvalLogs}
+                  profiles={availableProfiles}
+                />
+              </div>
+
+              {actionError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-2xs font-semibold text-red-700">
+                  {actionError}
                 </div>
               )}
 
@@ -442,7 +579,52 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end">
+        <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                downloadCsForm6Pdf({
+                  mode: 'filled',
+                  application,
+                  officeName,
+                  hrmoName,
+                  hrmoTitle,
+                  mhoName,
+                  mhoTitle,
+                  barangayName,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-full border border-teal-300 bg-teal-50 px-4 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 transition-colors"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download Form (PDF)
+            </button>
+
+            {canSubmitDraft && (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleSubmitDraft}
+                className="inline-flex items-center gap-1.5 rounded-full bg-teal-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 transition-colors"
+              >
+                {actionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                Submit Draft
+              </button>
+            )}
+
+            {(canCancelBeforeApproval || canCancelApproved) && (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleCancelApplication}
+                className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-4 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 transition-colors"
+              >
+                {actionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />}
+                {canCancelApproved ? 'Cancel Approved Leave (Restore Credits)' : 'Cancel Application'}
+              </button>
+            )}
+          </div>
           <button
             onClick={onClose}
             className="rounded-full bg-slate-900 px-5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"

@@ -7,6 +7,8 @@ export type AppRoute =
   | '/approvals'
   | '/admin/leaves'
   | '/admin/personnel'
+  | '/admin/personnel-by-barangay'
+  | '/admin/delegation'
   | '/admin/users'
   | '/reports/audit-logs'
 
@@ -37,6 +39,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
       '/admin/leaves/file',
       '/admin/leaves',
       '/admin/personnel',
+      '/admin/personnel-by-barangay',
+      '/admin/delegation',
       '/admin/users',
     ],
     actions: [
@@ -56,6 +60,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
       '/approvals',
       '/admin/leaves',
       '/admin/personnel',
+      '/admin/personnel-by-barangay',
+      '/admin/delegation',
       '/reports/audit-logs',
     ],
     actions: [
