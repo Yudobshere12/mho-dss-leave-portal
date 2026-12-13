@@ -28,7 +28,7 @@ import { ExecutiveDashboardSkeleton } from './ExecutiveDashboardSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import { getLeaveTypeTheme } from '../../lib/leaveTypes'
 import { useSystemSettings } from '../../lib/systemSettings'
-import { downloadCsForm6Pdf } from '../../lib/leavePdf'
+import { downloadCsForm6Pdf, resolveCsForm6Signatories } from '../../lib/leavePdf'
 import {
   normalizeLeaveStatus,
   getLeaveStatusLabel,
@@ -626,7 +626,13 @@ export const ExecutiveDashboard: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                const sig = resolveCsForm6Signatories(
+                                  rf,
+                                  availableProfiles,
+                                  settings.mho_name,
+                                  settings.mho_title
+                                )
                                 downloadCsForm6Pdf({
                                   mode: 'filled',
                                   application: rf,
@@ -635,8 +641,11 @@ export const ExecutiveDashboard: React.FC = () => {
                                   hrmoTitle: settings.hrmo_title,
                                   mhoName: settings.mho_name,
                                   mhoTitle: settings.mho_title,
+                                  approverName: sig.approverName,
+                                  approverTitle: sig.approverTitle,
+                                  supervisorName: sig.supervisorName,
                                 })
-                              }
+                              }}
                               className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-2xs font-semibold text-teal-800 hover:bg-teal-100 transition-colors"
                             >
                               <Download className="h-3 w-3" />
