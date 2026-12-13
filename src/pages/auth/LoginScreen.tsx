@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
-import { RA10173_PRIVACY_NOTICE } from '../../utils/privacy'
+import { PrivacyNoticeLink } from '../../components/PrivacyNoticeLink'
 import mhoLogoPng from '../../assets/MHO_logo_cropped.png'
 import lguMhoLogo from '../../assets/LGU_MHO_logo.jpg'
 import visualBesideLogin from '../../assets/Visual_beside_login.jpg'
@@ -387,23 +387,21 @@ export const LoginScreen: React.FC = () => {
                 </div>
               )}
 
-              {/* RA 10173 Data Privacy Notice */}
-              <div className="rounded-xl border border-teal-100 bg-teal-50/50 p-3 text-3xs text-slate-700 space-y-1.5">
-                <div className="font-bold text-teal-900 uppercase tracking-wider">
-                  RA 10173 Data Privacy Notice
-                </div>
-                <p className="leading-relaxed">{RA10173_PRIVACY_NOTICE}</p>
-                {mode === 'signup' && (
-                  <label className="flex items-center gap-2 font-semibold text-teal-950 cursor-pointer pt-0.5">
-                    <input
-                      type="checkbox"
-                      checked={privacyConsent}
-                      onChange={(e) => setPrivacyConsent(e.target.checked)}
-                      className="rounded accent-teal-700"
-                    />
-                    I consent to the processing of my employee records under RA 10173.
-                  </label>
-                )}
+              {/* Compact RA 10173 Data Privacy Trigger */}
+              <div className="rounded-lg border border-teal-100 bg-teal-50/40 px-3 py-2">
+                <PrivacyNoticeLink prefixText="Records are processed under" linkLabel="RA No. 10173 (View Notice)">
+                  {mode === 'signup' && (
+                    <label className="flex items-center gap-2 font-semibold text-teal-950 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        checked={privacyConsent}
+                        onChange={(e) => setPrivacyConsent(e.target.checked)}
+                        className="rounded accent-teal-700"
+                      />
+                      I consent to employee record processing under RA No. 10173.
+                    </label>
+                  )}
+                </PrivacyNoticeLink>
               </div>
 
               {/* Submit Button */}
