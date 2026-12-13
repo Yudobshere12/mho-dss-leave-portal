@@ -5,6 +5,7 @@ import {
   isCancellableBeforeApproval,
   isFinalizedLeaveStatus,
   getActingAsLabel,
+  canTakeFinalDecisionOnApplication,
 } from './leaveStatus'
 
 describe('leaveStatus helpers', () => {
@@ -34,5 +35,51 @@ describe('leaveStatus helpers', () => {
     expect(getActingAsLabel('acting_head')).toBe('Acting MHO Head / OIC')
     expect(getActingAsLabel('supervisor')).toBe('Direct Supervisor')
     expect(getLeaveStatusLabel('RECOMMENDED')).toContain('Recommended')
+  })
+
+  it('enforces final approval scope across MHO Head, Acting Head OIC, and Higher Authority', () => {
+    expect(
+      canTakeFinalDecisionOnApplication({
+        callerId: 'head-1',
+        callerRole: 'MHO_HEAD',
+        isActiveDelegate: false,
+        isHigherAuthority: false,
+        applicantUserId: 'doc-staff',
+        applicantRole: 'STAFF',
+      })
+    ).toBe(true)
+
+    expect(
+      canTakeFinalDecisionOnApplication({
+        callerId: 'head-1',
+        callerRole: 'MHO_HEAD',
+        isActiveDelegate: false,
+        isHigherAuthority: false,
+        applicantUserId: 'head-1',
+        applicantRole: 'MHO_HEAD',
+      })
+    ).toBe(false)
+
+    expect(
+      canTakeFinalDecisionOnApplication({
+        callerId: 'hrmo-1',
+        callerRole: 'MHO_ADMIN',
+        isActiveDelegate: false,
+        isHigherAuthority: true,
+        applicantUserId: 'head-1',
+        applicantRole: 'MHO_HEAD',
+      })
+    ).toBe(true)
+
+    expect(
+      canTakeFinalDecisionOnApplication({
+        callerId: 'hrmo-1',
+        callerRole: 'MHO_ADMIN',
+        isActiveDelegate: false,
+        isHigherAuthority: true,
+        applicantUserId: 'doc-staff',
+        applicantRole: 'STAFF',
+      })
+    ).toBe(false)
   })
 })

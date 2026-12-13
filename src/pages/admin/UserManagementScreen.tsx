@@ -17,13 +17,26 @@ import { useAuth } from '../../context/AuthContext'
 import { useDevRole } from '../../context/DevRoleContext'
 import { supabase } from '../../lib/supabase'
 import { useBarangays, EMPLOYMENT_STATUS_OPTIONS } from '../../lib/barangays'
+import {
+  STAFF_CADRE_OPTIONS,
+  SEPARATION_STATUS_OPTIONS,
+  LICENSE_TYPE_OPTIONS,
+  inferStaffCadre,
+  hasPaidLeaveEntitlement,
+} from '../../utils/workforce'
 import { PageHeader } from '../../components/PageHeader'
 import { LoadingState } from '../../components/LoadingState'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
 import { UserManagementSkeleton } from './UserManagementSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
-import type { Database, UserRole, UserStatus } from '../../types/database.types'
+import type {
+  Database,
+  UserRole,
+  UserStatus,
+  StaffCadre,
+  SeparationStatus,
+} from '../../types/database.types'
 
 type Profile = Database['public']['Tables']['profiles']['Row']
 
@@ -66,6 +79,13 @@ export const UserManagementScreen: React.FC = () => {
   const [barangayId, setBarangayId] = useState('')
   const [supervisorId, setSupervisorId] = useState('')
   const [employmentStatus, setEmploymentStatus] = useState('Permanent')
+  const [staffCadre, setStaffCadre] = useState<StaffCadre>('Other')
+  const [separationStatus, setSeparationStatus] = useState<SeparationStatus>('Active')
+  const [separationDate, setSeparationDate] = useState('')
+  const [separationReason, setSeparationReason] = useState('')
+  const [licenseNumber, setLicenseNumber] = useState('')
+  const [licenseType, setLicenseType] = useState('')
+  const [licenseExpiryDate, setLicenseExpiryDate] = useState('')
   const [contactNumber, setContactNumber] = useState('')
   const [monthlySalary, setMonthlySalary] = useState<number | ''>('')
   const [vacationCredits, setVacationCredits] = useState<number>(15.0)
@@ -202,6 +222,13 @@ export const UserManagementScreen: React.FC = () => {
     setBarangayId(p.barangay_id || '')
     setSupervisorId(p.supervisor_id || '')
     setEmploymentStatus(p.employment_status || 'Permanent')
+    setStaffCadre(inferStaffCadre(p.position, p.staff_cadre))
+    setSeparationStatus((p.separation_status as SeparationStatus) || 'Active')
+    setSeparationDate(p.separation_date || '')
+    setSeparationReason(p.separation_reason || '')
+    setLicenseNumber(p.license_number || '')
+    setLicenseType(p.license_type || '')
+    setLicenseExpiryDate(p.license_expiry_date || '')
     setContactNumber(p.contact_number || '')
     setMonthlySalary('')
     setVacationCredits(p.vacation_credits ?? 15.0)
@@ -253,6 +280,7 @@ export const UserManagementScreen: React.FC = () => {
     setFeedback(null)
 
     try {
+      const resolvedIsActive = separationStatus === 'Active' ? isActive : false
       const payload: Partial<Profile> = {
         full_name: fullName.trim(),
         role,
@@ -261,11 +289,18 @@ export const UserManagementScreen: React.FC = () => {
         barangay_id: barangayId || null,
         supervisor_id: supervisorId && supervisorId !== selectedProfile.id ? supervisorId : null,
         employment_status: employmentStatus || 'Permanent',
+        staff_cadre: inferStaffCadre(position, staffCadre),
+        separation_status: separationStatus,
+        separation_date: separationStatus !== 'Active' ? separationDate || null : null,
+        separation_reason: separationStatus !== 'Active' ? separationReason.trim() || null : null,
+        license_number: licenseNumber.trim() || null,
+        license_type: licenseType.trim() || null,
+        license_expiry_date: licenseExpiryDate || null,
         contact_number: contactNumber.trim() || null,
         vacation_credits: Number(vacationCredits),
         sick_credits: Number(sickCredits),
         emergency_credits: Number(emergencyCredits),
-        is_active: isActive,
+        is_active: resolvedIsActive,
         updated_at: new Date().toISOString(),
       }
 
@@ -861,6 +896,106 @@ export const UserManagementScreen: React.FC = () => {
                     onChange={(e) => setContactNumber(e.target.value)}
                     placeholder="0917-123-4567"
                     className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+              </div>
+
+              {!hasPaidLeaveEntitlement(employmentStatus) && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-2xs text-amber-900">
+                  <strong>Non-Plantilla ({employmentStatus}):</strong> Under CSC rules, Contractual / Job Order personnel do not accrue standard paid VL/SL credits unless explicitly authorized.
+                </div>
+              )}
+
+              {/* Cadre & Professional License Monitoring */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Staff Cadre / Role Mix</label>
+                  <select
+                    value={staffCadre}
+                    onChange={(e) => setStaffCadre(e.target.value as StaffCadre)}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  >
+                    {STAFF_CADRE_OPTIONS.map((cadre) => (
+                      <option key={cadre} value={cadre}>
+                        {cadre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Separation / Lifecycle Status</label>
+                  <select
+                    value={separationStatus}
+                    onChange={(e) => setSeparationStatus(e.target.value as SeparationStatus)}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  >
+                    {SEPARATION_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {separationStatus !== 'Active' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3">
+                  <div>
+                    <label className="block font-semibold text-rose-900 mb-1">Separation Date</label>
+                    <input
+                      type="date"
+                      value={separationDate}
+                      onChange={(e) => setSeparationDate(e.target.value)}
+                      className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-rose-900 mb-1">Separation Remarks</label>
+                    <input
+                      type="text"
+                      value={separationReason}
+                      onChange={(e) => setSeparationReason(e.target.value)}
+                      placeholder="e.g. Mandatory retirement / Resigned"
+                      className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">License Type</label>
+                  <select
+                    value={licenseType}
+                    onChange={(e) => setLicenseType(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  >
+                    <option value="">N/A / Non-Licensed</option>
+                    {LICENSE_TYPE_OPTIONS.map((lt) => (
+                      <option key={lt} value={lt}>
+                        {lt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">License No.</label>
+                  <input
+                    type="text"
+                    value={licenseNumber}
+                    onChange={(e) => setLicenseNumber(e.target.value)}
+                    placeholder="e.g. PRC-0123456"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">License Expiry Date</label>
+                  <input
+                    type="date"
+                    value={licenseExpiryDate}
+                    onChange={(e) => setLicenseExpiryDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-teal-700"
                   />
                 </div>
               </div>

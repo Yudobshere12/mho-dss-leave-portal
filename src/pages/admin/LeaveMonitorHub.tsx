@@ -28,7 +28,7 @@ import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import { FALLBACK_LEAVE_TYPES, type LeaveTypeRecord, getLeaveTypeTheme } from '../../lib/leaveTypes'
 import { useSystemSettings } from '../../lib/systemSettings'
 import { useBarangays } from '../../lib/barangays'
-import { downloadCsForm6Pdf } from '../../lib/leavePdf'
+import { downloadCsForm6Pdf, resolveCsForm6Signatories } from '../../lib/leavePdf'
 import {
   normalizeLeaveStatus,
   getLeaveStatusLabel,
@@ -488,6 +488,12 @@ export const LeaveMonitorHub: React.FC = () => {
                                   const brgyName = prof?.barangay_id
                                     ? barangays.find((b) => b.id === prof.barangay_id)?.name || null
                                     : null
+                                  const sig = resolveCsForm6Signatories(
+                                    r,
+                                    availableProfiles,
+                                    settings.mho_name,
+                                    settings.mho_title
+                                  )
                                   downloadCsForm6Pdf({
                                     mode: 'filled',
                                     application: r,
@@ -496,6 +502,9 @@ export const LeaveMonitorHub: React.FC = () => {
                                     hrmoTitle: settings.hrmo_title,
                                     mhoName: settings.mho_name,
                                     mhoTitle: settings.mho_title,
+                                    approverName: sig.approverName,
+                                    approverTitle: sig.approverTitle,
+                                    supervisorName: sig.supervisorName,
                                     barangayName: brgyName,
                                   })
                                 }}

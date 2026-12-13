@@ -57,13 +57,22 @@ export const DelegationScreen: React.FC = () => {
   const [reason, setReason] = useState<string>('')
   const [isSaving, setIsSaving] = useState<boolean>(false)
   const [isSavingHigher, setIsSavingHigher] = useState<boolean>(false)
+  const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false)
   const [revokingId, setRevokingId] = useState<string | null>(null)
+
+  // System Settings & Signatory Configuration
+  const [minDutyStaff, setMinDutyStaff] = useState<string>('2')
+  const [officeName, setOfficeName] = useState<string>('Office of the Municipal Health')
+  const [hrmoName, setHrmoName] = useState<string>('Catherine C. Gatchalian')
+  const [hrmoTitle, setHrmoTitle] = useState<string>('MGDH I - HRMO')
+  const [mhoName, setMhoName] = useState<string>('Joanne Marie V. Dueñas')
+  const [mhoTitle, setMhoTitle] = useState<string>('Municipal Health Officer')
 
   const loadData = useCallback(async () => {
     setIsLoading(true)
     setErrorMessage(null)
     try {
-      const [delRes, profRes, settingRes] = await Promise.all([
+      const [delRes, profRes, settingsRes] = await Promise.all([
         supabase
           .from('approval_delegations')
           .select('*')
@@ -74,11 +83,7 @@ export const DelegationScreen: React.FC = () => {
           .eq('status', 'approved')
           .eq('is_active', true)
           .order('full_name', { ascending: true }),
-        supabase
-          .from('system_settings')
-          .select('value')
-          .eq('key', 'higher_authority_user_id')
-          .maybeSingle(),
+        supabase.from('system_settings').select('key, value'),
       ])
 
       if (delRes.error) throw new Error(delRes.error.message)
@@ -86,8 +91,16 @@ export const DelegationScreen: React.FC = () => {
       if (!profRes.error && profRes.data && profRes.data.length > 0) {
         setProfiles(profRes.data)
       }
-      if (!settingRes.error && settingRes.data?.value) {
-        setHigherAuthorityId(settingRes.data.value)
+      if (!settingsRes.error && settingsRes.data) {
+        for (const row of settingsRes.data) {
+          if (row.key === 'higher_authority_user_id') setHigherAuthorityId(row.value)
+          if (row.key === 'min_duty_staff') setMinDutyStaff(row.value || '2')
+          if (row.key === 'office_name') setOfficeName(row.value)
+          if (row.key === 'hrmo_name') setHrmoName(row.value)
+          if (row.key === 'hrmo_title') setHrmoTitle(row.value)
+          if (row.key === 'mho_name') setMhoName(row.value)
+          if (row.key === 'mho_title') setMhoTitle(row.value)
+        }
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
@@ -207,6 +220,33 @@ export const DelegationScreen: React.FC = () => {
       })
     } finally {
       setIsSavingHigher(false)
+    }
+  }
+
+  const handleSaveSystemSettings = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setIsSavingSettings(true)
+    setFeedback(null)
+    try {
+      const now = new Date().toISOString()
+      const entries = [
+        { key: 'min_duty_staff', value: String(Math.max(1, parseInt(minDutyStaff, 10) || 2)), updated_at: now },
+        { key: 'office_name', value: officeName.trim() || 'Office of the Municipal Health', updated_at: now },
+        { key: 'hrmo_name', value: hrmoName.trim() || 'Catherine C. Gatchalian', updated_at: now },
+        { key: 'hrmo_title', value: hrmoTitle.trim() || 'MGDH I - HRMO', updated_at: now },
+        { key: 'mho_name', value: mhoName.trim() || 'Joanne Marie V. Dueñas', updated_at: now },
+        { key: 'mho_title', value: mhoTitle.trim() || 'Municipal Health Officer', updated_at: now },
+      ]
+      const { error } = await supabase.from('system_settings').upsert(entries)
+      if (error) throw new Error(error.message)
+      setFeedback({ type: 'success', message: 'System DSS thresholds and CS Form 6 signatories updated.' })
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: `Failed to update settings: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setIsSavingSettings(false)
     }
   }
 
@@ -358,7 +398,7 @@ export const DelegationScreen: React.FC = () => {
               </h2>
             </div>
             <p className="text-2xs text-slate-500">
-              When the MHO Head applies for leave, an active Acting Head / OIC delegate or this configured next higher authority may approve or disapprove it (self-approval is blocked).
+              When the Municipal Health Officer (MHO Head) applies for leave, an active Acting Head / OIC delegate or this configured Next Higher Authority (for example the HRMO / MGDH I or LGU executive approver) may decide Sections 7.C/7.D (self-approval is blocked).
             </p>
             <div className="space-y-2">
               <select
@@ -385,6 +425,95 @@ export const DelegationScreen: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* System Settings & DSS Configuration */}
+          <form
+            onSubmit={handleSaveSystemSettings}
+            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft space-y-3 text-xs"
+          >
+            <div className="flex items-center gap-2 border-b border-slate-100 pb-2.5">
+              <Shield className="h-4 w-4 text-teal-700" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                DSS Thresholds &amp; CS Form 6 Signatories
+              </h2>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1" htmlFor="minDutyStaffInput">
+                  Min Duty Staff
+                </label>
+                <input
+                  id="minDutyStaffInput"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={minDutyStaff}
+                  onChange={(e) => setMinDutyStaff(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1" htmlFor="officeNameInput">
+                  Office Name
+                </label>
+                <input
+                  id="officeNameInput"
+                  type="text"
+                  value={officeName}
+                  onChange={(e) => setOfficeName(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">HRMO Signatory (7.A)</label>
+                <input
+                  type="text"
+                  value={hrmoName}
+                  onChange={(e) => setHrmoName(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">HRMO Title</label>
+                <input
+                  type="text"
+                  value={hrmoTitle}
+                  onChange={(e) => setHrmoTitle(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">MHO Head Signatory (7.D)</label>
+                <input
+                  type="text"
+                  value={mhoName}
+                  onChange={(e) => setMhoName(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">MHO Title</label>
+                <input
+                  type="text"
+                  value={mhoTitle}
+                  onChange={(e) => setMhoTitle(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={isSavingSettings}
+              className="inline-flex items-center gap-1.5 rounded-full border border-teal-300 bg-teal-50 px-4 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50"
+            >
+              {isSavingSettings && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Save System Settings
+            </button>
+          </form>
         </div>
 
         {/* Right: Active & Historical Delegations */}

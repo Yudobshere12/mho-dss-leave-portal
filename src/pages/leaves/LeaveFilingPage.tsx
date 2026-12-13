@@ -18,6 +18,9 @@ import {
   EyeOff,
   MapPin,
   Download,
+  WifiOff,
+  RefreshCw,
+  ShieldCheck,
 } from 'lucide-react'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
@@ -25,6 +28,16 @@ import { supabase } from '../../lib/supabase'
 import { countWorkingDays } from '../../utils/weekday'
 import { useBarangays } from '../../lib/barangays'
 import { downloadCsForm6Pdf } from '../../lib/leavePdf'
+import {
+  useOnlineStatus,
+  getOfflineLeaveQueue,
+  enqueueOfflineLeave,
+  removeOfflineLeaveItem,
+  syncOfflineLeaveQueue,
+  type QueuedOfflineLeave,
+} from '../../utils/offlineQueue'
+import { isActiveEmployed, hasPaidLeaveEntitlement } from '../../utils/workforce'
+import { RA10173_PRIVACY_NOTICE } from '../../utils/privacy'
 import { PageHeader } from '../../components/PageHeader'
 import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
 import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
@@ -128,6 +141,11 @@ export const LeaveFilingPage: React.FC = () => {
   const [dssReason, setDssReason] = useState<string>('')
   const [isDssLoading, setIsDssLoading] = useState<boolean>(false)
 
+  // Offline Queueing & RA 10173 State
+  const isOnline = useOnlineStatus()
+  const [offlineQueue, setOfflineQueue] = useState<QueuedOfflineLeave[]>(() => getOfflineLeaveQueue())
+  const [isSyncingOffline, setIsSyncingOffline] = useState<boolean>(false)
+
   const canFileSelf = ['STAFF', 'MHO_ADMIN', 'MHO_HEAD'].includes(currentUser.role)
   const canFileOnBehalf = ['MHO_ADMIN', 'MHO_HEAD'].includes(currentUser.role)
 
@@ -151,6 +169,13 @@ export const LeaveFilingPage: React.FC = () => {
     if (!effectiveUserId) return undefined
     return availableProfiles.find((p) => p.id === effectiveUserId) || (filingMode === 'SELF' ? currentUser : undefined)
   }, [availableProfiles, effectiveUserId, filingMode, currentUser])
+
+  const isApplicantSeparated = Boolean(
+    effectiveApplicantProfile && !isActiveEmployed(effectiveApplicantProfile)
+  )
+  const isNonPlantillaApplicant = Boolean(
+    effectiveApplicantProfile && !hasPaidLeaveEntitlement(effectiveApplicantProfile.employment_status)
+  )
 
   const effectiveEmployeeName =
     filingMode === 'SELF'
@@ -486,11 +511,47 @@ export const LeaveFilingPage: React.FC = () => {
 
   const hasAnyError = Object.keys(fieldErrors).length > 0
 
+  const handleSyncOfflineQueue = async () => {
+    if (!isOnline || offlineQueue.length === 0) return
+    setIsSyncingOffline(true)
+    setSubmitError(null)
+    try {
+      const result = await syncOfflineLeaveQueue(async (queuedPayload) => {
+        const { error } = await supabase.from('leave_applications').insert(queuedPayload)
+        return { error: error ? { message: error.message } : null }
+      })
+      setOfflineQueue(getOfflineLeaveQueue())
+      if (result.syncedCount > 0) {
+        setSubmitSuccess(
+          `Synced ${result.syncedCount} offline-queued leave application(s) to the server.${
+            result.failed.length > 0 ? ` ${result.failed.length} failed and remain queued.` : ''
+          }`
+        )
+      }
+      if (result.failed.length > 0) {
+        setSubmitError(
+          `Could not sync ${result.failed.length} queued item(s): ${result.failed[0].error}`
+        )
+      }
+    } finally {
+      setIsSyncingOffline(false)
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent, targetStatus: 'DRAFT' | 'SUBMITTED' = 'SUBMITTED') => {
     e.preventDefault()
     setHasAttemptedSubmit(true)
     setSubmitError(null)
     setSubmitSuccess(null)
+
+    if (isApplicantSeparated) {
+      setSubmitError(
+        `Cannot file leave: employee account status is ${
+          effectiveApplicantProfile?.separation_status || 'Inactive'
+        }.`
+      )
+      return
+    }
 
     if (hasAnyError) {
       const firstError = Object.values(fieldErrors).find(Boolean)
@@ -533,6 +594,26 @@ export const LeaveFilingPage: React.FC = () => {
         reason: reason.trim() || null,
         status: targetStatus,
         created_by_admin_id: filingMode === 'ON_BEHALF' ? currentUser.id : null,
+      }
+
+      if (!isOnline) {
+        enqueueOfflineLeave(payload, {
+          employeeName: effectiveEmployeeName || 'Applicant',
+          leaveType,
+          startDate,
+          endDate,
+          workingDays: totalDays,
+        })
+        setOfflineQueue(getOfflineLeaveQueue())
+        setSubmitSuccess(
+          `Offline mode: Application for ${effectiveEmployeeName} (${leaveType}, ${totalDays} working day(s)) saved to local offline queue. Sync once internet connection is restored.`
+        )
+        setReason('')
+        setStartDate('')
+        setEndDate('')
+        setHasAttemptedSubmit(false)
+        setTouched({})
+        return
       }
 
       const { data, error } = await supabase.from('leave_applications').insert(payload).select()
@@ -651,6 +732,72 @@ export const LeaveFilingPage: React.FC = () => {
             <UserPlus className="h-3.5 w-3.5" />
             File On Behalf / Walk-in
           </button>
+        </div>
+      )}
+
+      {/* Offline Status & Queued Applications Banner */}
+      {(!isOnline || offlineQueue.length > 0) && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-amber-900">
+              <WifiOff className="h-4 w-4 text-amber-700" />
+              <span>
+                {!isOnline
+                  ? 'Offline Mode Active — New leave filings will be queued locally.'
+                  : `${offlineQueue.length} offline-queued leave application(s) ready to sync.`}
+              </span>
+            </div>
+            {isOnline && offlineQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={handleSyncOfflineQueue}
+                disabled={isSyncingOffline}
+                className="inline-flex items-center gap-1.5 rounded-full bg-teal-700 px-3.5 py-1 text-2xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+                {isSyncingOffline ? 'Syncing...' : 'Sync Queued Applications'}
+              </button>
+            )}
+          </div>
+          {offlineQueue.length > 0 && (
+            <div className="space-y-1">
+              {offlineQueue.map((item) => (
+                <div
+                  key={item.localId}
+                  className="flex items-center justify-between rounded-lg bg-white border border-amber-200 px-3 py-1.5 text-2xs text-slate-700"
+                >
+                  <span>
+                    <strong>{item.summary.employeeName}</strong> &bull; {item.summary.leaveType} ({item.summary.startDate} to {item.summary.endDate}, {item.summary.workingDays}d)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOfflineQueue(removeOfflineLeaveItem(item.localId))
+                    }}
+                    className="text-rose-700 font-semibold hover:underline"
+                  >
+                    Discard
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="text-3xs text-amber-800">
+            Note: Executive approvals (Section 7.C/7.D) require live server connectivity to verify leave balances and clinical staffing thresholds.
+          </p>
+        </div>
+      )}
+
+      {/* Separation / Non-Plantilla Advisories */}
+      {isApplicantSeparated && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs font-semibold text-rose-900">
+          Filing Blocked: Selected employee is marked as {effectiveApplicantProfile?.separation_status || 'Inactive'}. Separated personnel cannot submit new leave applications.
+        </div>
+      )}
+
+      {isNonPlantillaApplicant && !isApplicantSeparated && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
+          <strong>Non-Plantilla Classification ({effectiveApplicantProfile?.employment_status}):</strong> Under Civil Service rules, Contractual / Job Order staff generally do not accrue paid VL/SL credits; applications without earned credits are subject to Leave Without Pay (LWOP) verification.
         </div>
       )}
 
@@ -916,6 +1063,11 @@ export const LeaveFilingPage: React.FC = () => {
                     })()}
                   </span>
                 </div>
+              </div>
+              {/* RA 10173 Data Privacy Reminder */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-start gap-2 text-3xs text-slate-600">
+                <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
+                <span>{RA10173_PRIVACY_NOTICE}</span>
               </div>
             </div>
           </section>
@@ -1361,6 +1513,11 @@ export const LeaveFilingPage: React.FC = () => {
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-hidden focus:ring-2 focus:ring-teal-700/15"
                 />
               </div>
+              {/* RA 10173 Data Privacy Reminder */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-start gap-2 text-3xs text-slate-600">
+                <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
+                <span>{RA10173_PRIVACY_NOTICE}</span>
+              </div>
             </div>
           </section>
 
@@ -1519,6 +1676,11 @@ export const LeaveFilingPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+              {/* RA 10173 Data Privacy Reminder */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-start gap-2 text-3xs text-slate-600">
+                <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
+                <span>{RA10173_PRIVACY_NOTICE}</span>
+              </div>
             </div>
           </section>
 
@@ -1555,19 +1717,21 @@ export const LeaveFilingPage: React.FC = () => {
                 disabled={
                   isSubmitting ||
                   isInitialLoading ||
+                  isApplicantSeparated ||
                   totalDays <= 0 ||
                   isTooEarlyForAdvanceNotice ||
                   Boolean(fieldErrors.balance)
                 }
                 className="inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
               >
-                Save as Draft
+                {isOnline ? 'Save as Draft' : 'Queue Draft Offline'}
               </button>
               <button
                 type="submit"
                 disabled={
                   isSubmitting ||
                   isInitialLoading ||
+                  isApplicantSeparated ||
                   totalDays <= 0 ||
                   isTooEarlyForAdvanceNotice ||
                   Boolean(fieldErrors.balance)
@@ -1582,7 +1746,7 @@ export const LeaveFilingPage: React.FC = () => {
                 ) : (
                   <>
                     <Send className="h-4 w-4" />
-                    Submit Leave Application
+                    {isOnline ? 'Submit Leave Application' : 'Queue Leave Offline'}
                   </>
                 )}
               </button>

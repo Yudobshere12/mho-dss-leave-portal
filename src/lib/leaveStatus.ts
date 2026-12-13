@@ -83,6 +83,31 @@ export function getActingAsLabel(actingAs: string | null | undefined): string {
   }
 }
 
+export interface FinalDecisionCheckInput {
+  callerId: string | null | undefined
+  callerRole: UserRole | null | undefined
+  isActiveDelegate: boolean
+  isHigherAuthority: boolean
+  applicantUserId: string | null | undefined
+  applicantRole: UserRole | null | undefined
+}
+
+/** Matches PostgreSQL approve_leave / reject_leave authorization rules. */
+export function canTakeFinalDecisionOnApplication({
+  callerId,
+  callerRole,
+  isActiveDelegate,
+  isHigherAuthority,
+  applicantUserId,
+  applicantRole,
+}: FinalDecisionCheckInput): boolean {
+  if (!callerId) return false
+  if (applicantUserId && applicantUserId === callerId) return false
+  if (callerRole === 'MHO_HEAD' || isActiveDelegate) return true
+  if (isHigherAuthority && applicantRole === 'MHO_HEAD') return true
+  return false
+}
+
 export interface ApprovalAuthorityState {
   activeDelegation: ApprovalDelegation | null
   isActiveDelegate: boolean
@@ -183,8 +208,10 @@ export function useApprovalAuthority(
         return
       }
 
+      const roleByEmployee = new Map<string, UserRole | null>()
       const supervisorByEmployee = new Map<string, string | null>()
       for (const p of availableProfiles) {
+        roleByEmployee.set(p.id, p.role ?? null)
         supervisorByEmployee.set(p.id, p.supervisor_id ?? null)
       }
 
@@ -195,12 +222,22 @@ export function useApprovalAuthority(
         const empSup: string | null = app.user_id
           ? (supervisorByEmployee.get(app.user_id) ?? null)
           : null
+        const empRole: UserRole | null = app.user_id
+          ? (roleByEmployee.get(app.user_id) ?? null)
+          : null
 
         if (norm === 'SUBMITTED' && empSup === userId) {
           actionable++
         } else if (
-          isFinalApprover &&
-          (['RECOMMENDED', 'NOT_RECOMMENDED'].includes(norm) || (norm === 'SUBMITTED' && !empSup))
+          (['RECOMMENDED', 'NOT_RECOMMENDED'].includes(norm) || (norm === 'SUBMITTED' && !empSup)) &&
+          canTakeFinalDecisionOnApplication({
+            callerId: userId,
+            callerRole: role,
+            isActiveDelegate: Boolean(currentDel),
+            isHigherAuthority: higherAuth,
+            applicantUserId: app.user_id,
+            applicantRole: empRole,
+          })
         ) {
           actionable++
         }

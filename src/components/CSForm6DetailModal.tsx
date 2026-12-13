@@ -20,7 +20,7 @@ import { DssBadge } from './DssBadge'
 import { DssAdvisoryCard } from './DssAdvisoryCard'
 import { LeaveStatusTimeline } from './LeaveStatusTimeline'
 import { parseDssFromColumn } from '../lib/dssPresenter'
-import { downloadCsForm6Pdf } from '../lib/leavePdf'
+import { downloadCsForm6Pdf, resolveCsForm6Signatories } from '../lib/leavePdf'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useDevRole } from '../context/DevRoleContext'
@@ -565,15 +565,20 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
               )}
 
               {/* MHO Signatory Footer */}
-              <div className="pt-3 border-t border-slate-100 flex justify-between items-center">
-                <div className="text-3xs text-slate-400">
-                  Processed: {application.processed_at ? new Date(application.processed_at).toLocaleString() : 'Pending'}
-                </div>
-                <div className="text-right">
-                  <div className="font-bold text-slate-900 text-2xs uppercase tracking-wider">{mhoName}</div>
-                  <div className="text-3xs text-slate-500">{mhoTitle}</div>
-                </div>
-              </div>
+              {(() => {
+                const sig = resolveCsForm6Signatories(application, availableProfiles, mhoName, mhoTitle)
+                return (
+                  <div className="pt-3 border-t border-slate-100 flex justify-between items-center">
+                    <div className="text-3xs text-slate-400">
+                      Processed: {application.processed_at ? new Date(application.processed_at).toLocaleString() : 'Pending'}
+                    </div>
+                    <div className="text-right">
+                      <div className="font-bold text-slate-900 text-2xs uppercase tracking-wider">{sig.approverName}</div>
+                      <div className="text-3xs text-slate-500">{sig.approverTitle}</div>
+                    </div>
+                  </div>
+                )
+              })()}
             </div>
           </div>
         </div>
@@ -583,7 +588,8 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                const sig = resolveCsForm6Signatories(application, availableProfiles, mhoName, mhoTitle)
                 downloadCsForm6Pdf({
                   mode: 'filled',
                   application,
@@ -592,9 +598,12 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
                   hrmoTitle,
                   mhoName,
                   mhoTitle,
+                  approverName: sig.approverName,
+                  approverTitle: sig.approverTitle,
+                  supervisorName: sig.supervisorName,
                   barangayName,
                 })
-              }
+              }}
               className="inline-flex items-center gap-1.5 rounded-full border border-teal-300 bg-teal-50 px-4 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 transition-colors"
             >
               <Download className="h-3.5 w-3.5" />

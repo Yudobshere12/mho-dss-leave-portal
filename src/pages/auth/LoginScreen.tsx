@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
+import { RA10173_PRIVACY_NOTICE } from '../../utils/privacy'
 import mhoLogoPng from '../../assets/MHO_logo_cropped.png'
 import lguMhoLogo from '../../assets/LGU_MHO_logo.jpg'
 import visualBesideLogin from '../../assets/Visual_beside_login.jpg'
@@ -62,6 +63,7 @@ export const LoginScreen: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false)
   const [mode, setMode] = useState<'login' | 'signup'>('login')
+  const [privacyConsent, setPrivacyConsent] = useState(true)
 
   const {
     register,
@@ -87,6 +89,10 @@ export const LoginScreen: React.FC = () => {
   const onSubmit = async (data: LoginFormValues) => {
     setAuthError(null)
     setSuccessMsg(null)
+    if (mode === 'signup' && !privacyConsent) {
+      setAuthError('You must acknowledge the RA 10173 Data Privacy Notice before creating an account.')
+      return
+    }
     setIsSubmitting(true)
     try {
       if (mode === 'login') {
@@ -380,6 +386,25 @@ export const LoginScreen: React.FC = () => {
                   </Link>
                 </div>
               )}
+
+              {/* RA 10173 Data Privacy Notice */}
+              <div className="rounded-xl border border-teal-100 bg-teal-50/50 p-3 text-3xs text-slate-700 space-y-1.5">
+                <div className="font-bold text-teal-900 uppercase tracking-wider">
+                  RA 10173 Data Privacy Notice
+                </div>
+                <p className="leading-relaxed">{RA10173_PRIVACY_NOTICE}</p>
+                {mode === 'signup' && (
+                  <label className="flex items-center gap-2 font-semibold text-teal-950 cursor-pointer pt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={privacyConsent}
+                      onChange={(e) => setPrivacyConsent(e.target.checked)}
+                      className="rounded accent-teal-700"
+                    />
+                    I consent to the processing of my employee records under RA 10173.
+                  </label>
+                )}
+              </div>
 
               {/* Submit Button */}
               <div className="pt-2">

@@ -5,6 +5,11 @@ export interface BarangayRecord {
   id: string
   name: string
   municipality: string
+  unit_type?: 'Main MHO' | 'BHU'
+  facility_name?: string | null
+  authorized_slots?: number
+  min_duty_staff?: number
+  role_quotas?: Record<string, number>
 }
 
 export const EMPLOYMENT_STATUS_OPTIONS = [
@@ -48,11 +53,25 @@ export function useBarangays() {
     try {
       const { data, error } = await supabase
         .from('barangays')
-        .select('id, name, municipality')
+        .select('id, name, municipality, unit_type, facility_name, authorized_slots, min_duty_staff, role_quotas')
         .order('name', { ascending: true })
 
       if (!error && data && data.length > 0) {
-        setBarangays(data)
+        setBarangays(
+          data.map((row) => ({
+            id: row.id,
+            name: row.name,
+            municipality: row.municipality,
+            unit_type: row.unit_type ?? 'BHU',
+            facility_name: row.facility_name ?? null,
+            authorized_slots: row.authorized_slots ?? 0,
+            min_duty_staff: row.min_duty_staff ?? 1,
+            role_quotas:
+              row.role_quotas && typeof row.role_quotas === 'object' && !Array.isArray(row.role_quotas)
+                ? (row.role_quotas as Record<string, number>)
+                : {},
+          }))
+        )
       }
     } catch (err) {
       console.warn('Using fallback Manolo Fortich barangays list:', err)

@@ -52,6 +52,17 @@ describe('dssPresenter', () => {
       expect(vm.reasons[0].text).toContain('Requested: 10 days')
       expect(vm.reasons[0].text).toContain('available: 3.5 days')
     })
+
+    it('handles staff-mix imbalance and critical understaffing warnings', () => {
+      const vm = parseDssFromRpc(
+        'NEEDS_REVIEW',
+        'Staff-Mix Imbalance Warning (Alae): Zero Midwife personnel remain on duty.',
+        { leaveTypeName: 'Vacation Leave' }
+      )
+      expect(vm.status).toBe('needs_review')
+      expect(vm.reasons[0].icon).toBe('warning')
+      expect(vm.reasons[0].text).toContain('Staff-Mix Imbalance Warning')
+    })
   })
 
   describe('parseDssFromColumn', () => {

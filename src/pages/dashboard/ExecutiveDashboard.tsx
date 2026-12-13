@@ -28,12 +28,14 @@ import { ExecutiveDashboardSkeleton } from './ExecutiveDashboardSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import { getLeaveTypeTheme } from '../../lib/leaveTypes'
 import { useSystemSettings } from '../../lib/systemSettings'
-import { downloadCsForm6Pdf } from '../../lib/leavePdf'
+import { downloadCsForm6Pdf, resolveCsForm6Signatories } from '../../lib/leavePdf'
 import {
   normalizeLeaveStatus,
   getLeaveStatusLabel,
   getLeaveStatusBadgeClass,
 } from '../../lib/leaveStatus'
+import { isActiveEmployed } from '../../utils/workforce'
+import { analyzePeakLoad } from '../../utils/peakLoad'
 import type { Database } from '../../types/database.types'
 
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
@@ -134,7 +136,7 @@ export const ExecutiveDashboard: React.FC = () => {
       .sort((a, b) => b.count - a.count)
 
     const upcomingApproved = applications
-      .filter((a) => a.status === 'APPROVED')
+      .filter((a) => normalizeLeaveStatus(a.status) === 'APPROVED')
       .sort((a, b) => a.start_date.localeCompare(b.start_date))
 
     const recentSubmissions = applications.slice(0, 5)
@@ -153,13 +155,13 @@ export const ExecutiveDashboard: React.FC = () => {
   // Staffing Coverage
   const staffingCoverage = useMemo(() => {
     const totalActiveStaff = availableProfiles.filter(
-      (p) => p.role === 'STAFF' && p.is_active
+      (p) => p.role === 'STAFF' && isActiveEmployed(p)
     ).length
 
     const todayStr = new Date().toISOString().slice(0, 10)
     const onLeaveToday = applications.filter(
       (a) =>
-        a.status === 'APPROVED' &&
+        normalizeLeaveStatus(a.status) === 'APPROVED' &&
         a.user_id !== null &&
         a.start_date <= todayStr &&
         a.end_date >= todayStr
@@ -177,6 +179,15 @@ export const ExecutiveDashboard: React.FC = () => {
       minThreshold: minStaffThreshold,
     }
   }, [availableProfiles, applications, minStaffThreshold])
+
+  const peakLoadSummary = useMemo(() => {
+    if (!canViewAggregate) return null
+    return analyzePeakLoad(
+      applications,
+      staffingCoverage.totalActiveStaff,
+      staffingCoverage.minThreshold
+    )
+  }, [canViewAggregate, applications, staffingCoverage.totalActiveStaff, staffingCoverage.minThreshold])
 
   const handleExportSummaryCsv = () => {
     if (applications.length === 0) return
@@ -392,6 +403,77 @@ export const ExecutiveDashboard: React.FC = () => {
             </div>
           )}
 
+          {/* Peak-Period Load & Year-End Forecast (Management only) */}
+          {canViewAggregate && peakLoadSummary && (
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-teal-700" />
+                  <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                    Expected Peak-Period Leave Load
+                  </h2>
+                </div>
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-3xs font-bold border ${
+                    peakLoadSummary.isAssumptionBased
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  }`}
+                >
+                  {peakLoadSummary.isAssumptionBased
+                    ? 'Assumption-Adjusted Projection'
+                    : 'Observed Historical Data'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
+                  <span className="text-slate-500 font-semibold block text-2xs uppercase">Peak Month</span>
+                  <span className="text-lg font-bold text-slate-900">{peakLoadSummary.peakMonth.monthLabel}</span>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
+                  <span className="text-slate-500 font-semibold block text-2xs uppercase">Peak Concurrent Off</span>
+                  <span className="text-lg font-bold text-amber-700">
+                    {peakLoadSummary.peakMonth.peakConcurrentStaffOff} staff
+                  </span>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
+                  <span className="text-slate-500 font-semibold block text-2xs uppercase">Year-End (Nov–Dec)</span>
+                  <span className="text-lg font-bold text-teal-800">{peakLoadSummary.yearEndLoadCount} filings</span>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
+                  <span className="text-slate-500 font-semibold block text-2xs uppercase">Congestion Ratio</span>
+                  <span className="text-lg font-bold text-indigo-700">
+                    {Math.round(peakLoadSummary.peakMonth.congestionRatio * 100)}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5 pt-1">
+                {peakLoadSummary.months.map((m) => (
+                  <div
+                    key={m.monthLabel}
+                    title={`${m.monthLabel}: ${m.applicationsCount} app(s), peak ${m.peakConcurrentStaffOff} concurrent off`}
+                    className={`rounded-lg border px-1.5 py-2 text-center text-3xs ${
+                      m.isCriticalMonth
+                        ? 'border-rose-200 bg-rose-50 text-rose-900'
+                        : 'border-slate-200 bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="font-bold">{m.monthLabel}</div>
+                    <div className="font-mono font-semibold mt-0.5">{m.applicationsCount}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-3xs text-slate-600 space-y-0.5">
+                {peakLoadSummary.assumptions.map((note, idx) => (
+                  <div key={idx}>&bull; {note}</div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Middle Row: Distribution & Upcoming */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
@@ -544,7 +626,13 @@ export const ExecutiveDashboard: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                const sig = resolveCsForm6Signatories(
+                                  rf,
+                                  availableProfiles,
+                                  settings.mho_name,
+                                  settings.mho_title
+                                )
                                 downloadCsForm6Pdf({
                                   mode: 'filled',
                                   application: rf,
@@ -553,8 +641,11 @@ export const ExecutiveDashboard: React.FC = () => {
                                   hrmoTitle: settings.hrmo_title,
                                   mhoName: settings.mho_name,
                                   mhoTitle: settings.mho_title,
+                                  approverName: sig.approverName,
+                                  approverTitle: sig.approverTitle,
+                                  supervisorName: sig.supervisorName,
                                 })
-                              }
+                              }}
                               className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-2xs font-semibold text-teal-800 hover:bg-teal-100 transition-colors"
                             >
                               <Download className="h-3 w-3" />

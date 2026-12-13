@@ -1,0 +1,249 @@
+import type { Database, SeparationStatus, StaffCadre } from '../types/database.types'
+import type { BarangayRecord } from '../lib/barangays'
+
+type Profile = Database['public']['Tables']['profiles']['Row']
+
+export const STAFF_CADRE_OPTIONS: StaffCadre[] = [
+  'Physician',
+  'Nurse',
+  'Midwife',
+  'MedTech',
+  'Admin/Support',
+  'Other',
+]
+
+export const SEPARATION_STATUS_OPTIONS: SeparationStatus[] = [
+  'Active',
+  'Retired',
+  'Terminated',
+  'Resigned',
+]
+
+export const LICENSE_TYPE_OPTIONS = [
+  'PRC - RN (Nurse)',
+  'PRC - RM (Midwife)',
+  'PRC - MD (Physician)',
+  'PRC - RMT (MedTech)',
+  'PRC - RPh (Pharmacist)',
+  'CSC Eligibility',
+  'Other',
+] as const
+
+export interface LicenseCheckResult {
+  status: 'valid' | 'expiring_soon' | 'expired' | 'not_applicable'
+  label: string
+  daysRemaining: number | null
+  restrictDeployment: boolean
+}
+
+export interface StaffMixImbalanceAlert {
+  severity: 'warning' | 'critical'
+  message: string
+  cadreCounts: Record<StaffCadre, number>
+}
+
+export interface FacilityVacancySummary {
+  authorizedSlots: number
+  filledCount: number
+  vacantCount: number
+  overfilledCount: number
+  cadreCounts: Record<StaffCadre, number>
+  imbalances: StaffMixImbalanceAlert[]
+}
+
+/** Infer a standard clinical/support cadre from an explicit field or position title. */
+export function inferStaffCadre(
+  position: string | null | undefined,
+  explicitCadre?: string | null
+): StaffCadre {
+  if (
+    explicitCadre &&
+    STAFF_CADRE_OPTIONS.includes(explicitCadre as StaffCadre) &&
+    explicitCadre !== 'Other'
+  ) {
+    return explicitCadre as StaffCadre
+  }
+
+  const pos = (position || '').toLowerCase()
+  if (/(physician|doctor|medical officer|municipal health officer|\bmho\b|dentist)/i.test(pos)) return 'Physician'
+  if (/(nurse|\brn\b)/i.test(pos)) return 'Nurse'
+  if (/(midwife|\brm\b)/i.test(pos)) return 'Midwife'
+  if (/(medtech|medical technologist|lab|pharmacist)/i.test(pos)) return 'MedTech'
+  if (/(admin|clerk|driver|utility|encoder|aide|administrative)/i.test(pos)) return 'Admin/Support'
+  return (explicitCadre as StaffCadre) || 'Other'
+}
+
+/** Return true for Plantilla / Regular appointments (Permanent or Co-Terminous). */
+export function isPlantillaStatus(employmentStatus: string | null | undefined): boolean {
+  const normalized = (employmentStatus || 'Permanent').trim()
+  return normalized === 'Permanent' || normalized === 'Co-Terminous'
+}
+
+/** Return true when the employment category is eligible to accrue standard paid VL/SL credits. */
+export function hasPaidLeaveEntitlement(employmentStatus: string | null | undefined): boolean {
+  const normalized = (employmentStatus || 'Permanent').trim()
+  return normalized === 'Permanent' || normalized === 'Co-Terminous' || normalized === 'Casual'
+}
+
+/** Return true when an employee is active and not Retired/Terminated/Resigned. */
+export function isActiveEmployed(profile: Pick<Profile, 'is_active' | 'separation_status'>): boolean {
+  const sep = profile.separation_status || 'Active'
+  return Boolean(profile.is_active) && sep === 'Active'
+}
+
+/** Evaluate professional license expiration against todayIso (YYYY-MM-DD). */
+export function getLicenseStatus(
+  expiryDate: string | null | undefined,
+  todayIso: string,
+  warningWindowDays = 30
+): LicenseCheckResult {
+  if (!expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+    return {
+      status: 'not_applicable',
+      label: 'No License Expiry',
+      daysRemaining: null,
+      restrictDeployment: false,
+    }
+  }
+
+  const exp = new Date(`${expiryDate}T00:00:00Z`).getTime()
+  const today = new Date(`${todayIso.slice(0, 10)}T00:00:00Z`).getTime()
+  const daysRemaining = Math.round((exp - today) / (1000 * 60 * 60 * 24))
+
+  if (daysRemaining < 0) {
+    return {
+      status: 'expired',
+      label: `Expired (${Math.abs(daysRemaining)}d ago)`,
+      daysRemaining,
+      restrictDeployment: true,
+    }
+  }
+  if (daysRemaining <= warningWindowDays) {
+    return {
+      status: 'expiring_soon',
+      label: daysRemaining === 0 ? 'Expires Today' : `Expiring in ${daysRemaining}d`,
+      daysRemaining,
+      restrictDeployment: false,
+    }
+  }
+  return {
+    status: 'valid',
+    label: 'Valid License',
+    daysRemaining,
+    restrictDeployment: false,
+  }
+}
+
+/** Initialize zeroed counts for all cadres. */
+export function createEmptyCadreCounts(): Record<StaffCadre, number> {
+  return {
+    Physician: 0,
+    Nurse: 0,
+    Midwife: 0,
+    MedTech: 0,
+    'Admin/Support': 0,
+    Other: 0,
+  }
+}
+
+/**
+ * Analyze staff-mix imbalance within a facility/barangay.
+ * Flags clinical coverage gaps such as >= 2 nurses with 0 midwives,
+ * or missing required role quotas when configured on the facility.
+ */
+export function analyzeStaffMixImbalance(
+  employees: Profile[],
+  onLeaveUserIds: Set<string> = new Set(),
+  roleQuotas: Record<string, number> = {}
+): StaffMixImbalanceAlert[] {
+  const cadreCounts = createEmptyCadreCounts()
+  const onDutyCounts = createEmptyCadreCounts()
+
+  for (const emp of employees) {
+    if (!isActiveEmployed(emp)) continue
+    const cadre = inferStaffCadre(emp.position, emp.staff_cadre)
+    cadreCounts[cadre]++
+    if (!onLeaveUserIds.has(emp.id)) {
+      onDutyCounts[cadre]++
+    }
+  }
+
+  const alerts: StaffMixImbalanceAlert[] = []
+  const totalActive = Object.values(cadreCounts).reduce((a, b) => a + b, 0)
+  const totalOnDuty = Object.values(onDutyCounts).reduce((a, b) => a + b, 0)
+
+  if (totalActive === 0) return alerts
+
+  // Check explicit facility role quotas if configured
+  for (const [cadre, required] of Object.entries(roleQuotas)) {
+    if (required > 0 && STAFF_CADRE_OPTIONS.includes(cadre as StaffCadre)) {
+      const present = onDutyCounts[cadre as StaffCadre]
+      if (present < required) {
+        alerts.push({
+          severity: present === 0 ? 'critical' : 'warning',
+          message: `${cadre} shortage: ${present} on duty vs. ${required} required quota.`,
+          cadreCounts: onDutyCounts,
+        })
+      }
+    }
+  }
+
+  // Heuristic clinical staff-mix check: Nurses vs Midwives concentration
+  if (onDutyCounts.Nurse >= 2 && onDutyCounts.Midwife === 0 && cadreCounts.Midwife === 0) {
+    alerts.push({
+      severity: 'warning',
+      message: `Staff-mix imbalance: ${onDutyCounts.Nurse} Nurses assigned with 0 Midwives in facility.`,
+      cadreCounts: onDutyCounts,
+    })
+  } else if (onDutyCounts.Nurse >= 1 && cadreCounts.Midwife > 0 && onDutyCounts.Midwife === 0) {
+    alerts.push({
+      severity: 'critical',
+      message: `On-duty mix imbalance: All assigned Midwives are on leave while ${onDutyCounts.Nurse} Nurse(s) remain.`,
+      cadreCounts: onDutyCounts,
+    })
+  }
+
+  // All clinical personnel out leaving only Admin/Support
+  const clinicalOnDuty =
+    onDutyCounts.Physician + onDutyCounts.Nurse + onDutyCounts.Midwife + onDutyCounts.MedTech
+  if (totalOnDuty > 0 && clinicalOnDuty === 0 && onDutyCounts['Admin/Support'] > 0) {
+    alerts.push({
+      severity: 'critical',
+      message: `No clinical personnel on duty (${onDutyCounts['Admin/Support']} Admin/Support only).`,
+      cadreCounts: onDutyCounts,
+    })
+  }
+
+  return alerts
+}
+
+/** Compute per-facility vacancies, active counts, cadre distribution, and mix alerts. */
+export function computeFacilityVacancies(
+  barangay: Pick<BarangayRecord, 'authorized_slots' | 'role_quotas'> | null,
+  employees: Profile[],
+  onLeaveUserIds: Set<string> = new Set()
+): FacilityVacancySummary {
+  const cadreCounts = createEmptyCadreCounts()
+  let filledCount = 0
+
+  for (const emp of employees) {
+    if (!isActiveEmployed(emp)) continue
+    filledCount++
+    const cadre = inferStaffCadre(emp.position, emp.staff_cadre)
+    cadreCounts[cadre]++
+  }
+
+  const authorizedSlots = Math.max(0, barangay?.authorized_slots ?? 0)
+  const vacantCount = authorizedSlots > 0 ? Math.max(0, authorizedSlots - filledCount) : 0
+  const overfilledCount = authorizedSlots > 0 ? Math.max(0, filledCount - authorizedSlots) : 0
+  const imbalances = analyzeStaffMixImbalance(employees, onLeaveUserIds, barangay?.role_quotas ?? {})
+
+  return {
+    authorizedSlots,
+    filledCount,
+    vacantCount,
+    overfilledCount,
+    cadreCounts,
+    imbalances,
+  }
+}
