@@ -20,6 +20,7 @@ import { useToast } from '../../context/ToastContext'
 import { isActionAllowed, isRouteAllowed } from '../../lib/permissions'
 import { getErrorMessage } from '../../lib/messages'
 import { DEFAULT_SYSTEM_SETTINGS } from '../../lib/systemSettings'
+import { useBarangays } from '../../lib/barangays'
 import { supabase } from '../../lib/supabase'
 import { exportToCsv } from '../../utils/csv'
 import { PageHeader } from '../../components/PageHeader'
@@ -48,6 +49,7 @@ export const ExecutiveDashboard: React.FC = () => {
   const { role: authRole, profile: liveProfile, refreshProfile } = useAuth()
   const { showToast } = useToast()
   const { settings } = useSystemSettings()
+  const { barangays } = useBarangays()
   const activeRole = authRole || currentUser.role
   const location = useLocation()
   const navigate = useNavigate()
@@ -129,7 +131,13 @@ export const ExecutiveDashboard: React.FC = () => {
     loadData()
   }, [loadData])
 
-  // Stat Metrics
+  const assignedBarangayLabel = useMemo(() => {
+    const brgyId = effectiveProfile.barangay_id
+    if (!brgyId) return 'Unassigned / Central Office'
+    return barangays.find((b) => b.id === brgyId)?.name || 'Assigned Station'
+  }, [effectiveProfile.barangay_id, barangays])
+
+  // Balance Summary & Metrics follow below
   const stats = useMemo(() => {
     const total = applications.length
     const pending = applications.filter((a) =>
@@ -258,8 +266,12 @@ export const ExecutiveDashboard: React.FC = () => {
             <div className="text-xs font-bold uppercase tracking-wider text-teal-800">
               Leave Balances &bull; {effectiveProfile.full_name} ({effectiveProfile.role})
             </div>
-            <div className="text-2xs text-slate-500 mt-0.5">
-              Available authorized leave credits
+            <div className="text-2xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span>Available authorized leave credits</span>
+              <span>&bull;</span>
+              <span>
+                Station: <strong className="text-slate-700">{assignedBarangayLabel}</strong>
+              </span>
             </div>
           </div>
           <div className="flex gap-3">

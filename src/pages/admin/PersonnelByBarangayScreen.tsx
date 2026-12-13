@@ -16,12 +16,14 @@ import {
   EyeOff,
   ShieldAlert,
 } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../../lib/supabase'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../../context/ToastContext'
 import {
   useBarangays,
+  isValidUuid,
   EMPLOYMENT_STATUS_OPTIONS,
   type BarangayRecord,
 } from '../../lib/barangays'
@@ -71,9 +73,11 @@ interface BarangayGroup {
 }
 
 export const PersonnelByBarangayScreen: React.FC = () => {
-  const { currentUser } = useDevRole()
-  const { role: authRole } = useAuth()
+  const queryClient = useQueryClient()
+  const { currentUser, refreshProfiles: refreshAvailableProfiles } = useDevRole()
+  const { user: authUser, role: authRole, refreshProfile } = useAuth()
   const activeRole = authRole || currentUser.role
+  const activeUserId = authUser?.id || currentUser.id
   const isMhoAuthorized = activeRole === 'MHO_ADMIN' || activeRole === 'MHO_HEAD'
 
   const { barangays, isLoading: barangaysLoading, refreshBarangays } = useBarangays()
@@ -339,6 +343,14 @@ export const PersonnelByBarangayScreen: React.FC = () => {
       }
     }
 
+    if (formBarangayId && !isValidUuid(formBarangayId)) {
+      showToast({
+        type: 'error',
+        message: MESSAGES.users.barangaySyncRequired,
+      })
+      return
+    }
+
     setIsSaving(true)
 
     try {
@@ -352,7 +364,7 @@ export const PersonnelByBarangayScreen: React.FC = () => {
 
       if (error) {
         // Fallback direct update for MHO_ADMIN if RPC isn't present in an environment
-        const { error: updateErr } = await supabase
+        const { data: fallbackUpdated, error: updateErr } = await supabase
           .from('profiles')
           .update({
             barangay_id: formBarangayId || null,
@@ -362,13 +374,26 @@ export const PersonnelByBarangayScreen: React.FC = () => {
             updated_at: new Date().toISOString(),
           })
           .eq('id', editingEmployeeId)
+          .select('*')
+          .maybeSingle()
 
         if (updateErr) throw new Error(updateErr.message)
+        if (!fallbackUpdated) {
+          throw new Error(MESSAGES.users.profileUpdateNoRows)
+        }
+        setProfiles((prev) =>
+          prev.map((p) => (p.id === fallbackUpdated.id ? fallbackUpdated : p))
+        )
       } else if (updated) {
         setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
       }
 
       await fetchData()
+      await queryClient.invalidateQueries({ queryKey: ['personnel-directory'] })
+      void refreshAvailableProfiles()
+      if (editingEmployeeId === activeUserId) {
+        void refreshProfile()
+      }
       const targetName =
         profiles.find((p) => p.id === editingEmployeeId)?.full_name || 'Employee'
       const brgyName =

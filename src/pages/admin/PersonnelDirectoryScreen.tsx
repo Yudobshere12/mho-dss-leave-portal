@@ -45,7 +45,7 @@ async function fetchPersonnel(): Promise<PersonnelRow[]> {
   const { data: profiles, error: pe } = await supabase
     .from('profiles')
     .select(
-      'id, full_name, email, role, position, employment_status, staff_cadre, separation_status, license_number, license_expiry_date, is_active, vacation_credits, sick_credits, emergency_credits'
+      'id, full_name, email, role, position, barangay_id, employment_status, staff_cadre, separation_status, license_number, license_expiry_date, is_active, vacation_credits, sick_credits, emergency_credits'
     )
     .order('full_name')
 
