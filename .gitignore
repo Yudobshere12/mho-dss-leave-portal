@@ -28,3 +28,11 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Capstone manuscript, reference documents, backups, and revision tracking
+docs/capstone/
+backup/
+*.docx
+*.doc
+revision-tracking*
+REVISION_TRACKING*
