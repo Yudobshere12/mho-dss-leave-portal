@@ -1,13 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import {
-  ClipboardList,
   Download,
-  Filter,
   Search,
   RotateCcw,
   Eye,
   PlusCircle,
-  FileText,
   Calendar as CalendarViewIcon,
   Table as TableViewIcon,
 } from 'lucide-react'
@@ -17,7 +14,6 @@ import { supabase } from '../../lib/supabase'
 import { exportToCsv } from '../../utils/csv'
 import { DssBadge } from '../../components/DssBadge'
 import { PageHeader } from '../../components/PageHeader'
-import { LoadingState } from '../../components/LoadingState'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
 import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
@@ -25,7 +21,7 @@ import { CSForm6DetailModal } from '../../components/CSForm6DetailModal'
 import { LeaveCalendarView } from '../../components/LeaveCalendarView'
 import { LeaveMonitorHubSkeleton } from './LeaveMonitorHubSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
-import { FALLBACK_LEAVE_TYPES, type LeaveTypeRecord, getLeaveTypeTheme } from '../../lib/leaveTypes'
+import { FALLBACK_LEAVE_TYPES, type LeaveTypeRecord } from '../../lib/leaveTypes'
 import { useSystemSettings } from '../../lib/systemSettings'
 import { useBarangays } from '../../lib/barangays'
 import { downloadCsForm6Pdf, resolveCsForm6Signatories } from '../../lib/leavePdf'
