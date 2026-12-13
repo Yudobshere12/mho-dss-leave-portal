@@ -15,7 +15,6 @@ import {
 } from '../../utils/workforce'
 import type { SeparationStatus } from '../../types/database.types'
 import { PageHeader } from '../../components/PageHeader'
-import { LoadingState } from '../../components/LoadingState'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
 import { PersonnelDirectorySkeleton } from './PersonnelDirectorySkeleton'
@@ -149,7 +148,7 @@ export const PersonnelDirectoryScreen: React.FC = () => {
   const [roleFilter, setRoleFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [revealSensitive, setRevealSensitive] = useState<boolean>(false)
-  const todayIso = new Date().toISOString().slice(0, 10)
+  const [todayIso] = useState<string>(() => new Date().toISOString().slice(0, 10))
 
   const { data, isLoading, isError, error, refetch } = useQuery<PersonnelRow[]>({
     queryKey: ['personnel-directory'],
