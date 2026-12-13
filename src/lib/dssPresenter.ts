@@ -111,6 +111,18 @@ function mapReasonToEntries(raw: string, ctx?: DssContext): DssReason[] {
     return reasons
   }
 
+  // ── Staff-mix imbalance ──────────────────────────────────────────────────
+  if (upper.includes('STAFF-MIX') || upper.includes('IMBALANCE')) {
+    reasons.push({ icon: 'warning', text: raw })
+    return reasons
+  }
+
+  // ── Critical understaffing / Facility coverage ────────────────────────────
+  if (upper.includes('CRITICAL UNDERSTAFFING') || upper.includes('FACILITY COVERAGE')) {
+    reasons.push({ icon: 'warning', text: raw })
+    return reasons
+  }
+
   // ── Staffing threshold ────────────────────────────────────────────────────
   if (upper.includes('STAFFING') || upper.includes('MINIMUM STAFF') || upper.includes('DUTY STAFF')) {
     const onLeave = extractNumber(raw, /(\d+)\s+(?:of|out of)\s+\d+\s+staff/i)
