@@ -19,6 +19,7 @@ import {
   normalizeLeaveStatus,
   getLeaveStatusLabel,
   getLeaveStatusBadgeClass,
+  canTakeFinalDecisionOnApplication,
 } from '../../lib/leaveStatus'
 import { DssBadge } from '../../components/DssBadge'
 import {
@@ -126,6 +127,17 @@ export const ApprovalQueueScreen: React.FC = () => {
 
       const norm = normalizeLeaveStatus(app.status)
       const supId = getSupervisorId(app.user_id)
+      const applicantRole = app.user_id
+        ? (availableProfiles.find((p) => p.id === app.user_id)?.role ?? null)
+        : null
+      const canDecide = canTakeFinalDecisionOnApplication({
+        callerId: activeUserId,
+        callerRole: activeRole,
+        isActiveDelegate,
+        isHigherAuthority,
+        applicantUserId: app.user_id,
+        applicantRole,
+      })
 
       if (norm === 'SUBMITTED') {
         if (supId === activeUserId) {
@@ -134,19 +146,27 @@ export const ApprovalQueueScreen: React.FC = () => {
           supItems.push(app)
         }
 
-        // If employee has no assigned supervisor, MHO Head / OIC can also act directly
-        if (!supId && isFinalApprover) {
+        // If employee has no assigned supervisor, authorized final approver can act directly
+        if (!supId && canDecide) {
           execItems.push(app)
         }
       } else if (norm === 'RECOMMENDED' || norm === 'NOT_RECOMMENDED') {
-        if (isFinalApprover) {
+        if (canDecide) {
           execItems.push(app)
         }
       }
     }
 
     return { supervisorQueue: supItems, finalDecisionQueue: execItems }
-  }, [applications, activeUserId, activeRole, isFinalApprover, getSupervisorId])
+  }, [
+    applications,
+    activeUserId,
+    activeRole,
+    isActiveDelegate,
+    isHigherAuthority,
+    availableProfiles,
+    getSupervisorId,
+  ])
 
   const handleOpenDialog = (
     app: LeaveApplication,
