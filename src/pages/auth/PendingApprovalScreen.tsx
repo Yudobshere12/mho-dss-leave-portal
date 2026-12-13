@@ -46,7 +46,7 @@ export const PendingApprovalScreen: React.FC = () => {
           </span>
         </div>
 
-        <h1 className="text-xl font-bold text-slate-900 mb-2">Account Pending Approval</h1>
+        <h1 className="type-page-title text-slate-900 mb-2">Account Pending Approval</h1>
         <p className="text-sm text-slate-600 mb-6 leading-relaxed">
           Your Google account has been registered. An MHO Administrator must review and approve your
           account before you can access the leave portal.
