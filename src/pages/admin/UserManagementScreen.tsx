@@ -13,11 +13,12 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../../context/AuthContext'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useToast } from '../../context/ToastContext'
 import { supabase } from '../../lib/supabase'
-import { useBarangays, EMPLOYMENT_STATUS_OPTIONS } from '../../lib/barangays'
+import { useBarangays, isValidUuid, EMPLOYMENT_STATUS_OPTIONS } from '../../lib/barangays'
 import { MESSAGES, getErrorMessage } from '../../lib/messages'
 import { userEditSchema, getZodFieldErrors } from '../../lib/validation'
 import {
@@ -47,8 +48,9 @@ import type {
 type Profile = Database['public']['Tables']['profiles']['Row']
 
 export const UserManagementScreen: React.FC = () => {
-  const { user: authUser, role: authRole } = useAuth()
-  const { currentUser } = useDevRole()
+  const queryClient = useQueryClient()
+  const { user: authUser, role: authRole, refreshProfile } = useAuth()
+  const { currentUser, refreshProfiles: refreshAvailableProfiles } = useDevRole()
   const { showToast } = useToast()
   const { barangays } = useBarangays()
 
@@ -283,6 +285,14 @@ export const UserManagementScreen: React.FC = () => {
     }
     setEditFieldErrors({})
 
+    if (barangayId && !isValidUuid(barangayId)) {
+      showToast({
+        type: 'error',
+        message: MESSAGES.users.barangaySyncRequired,
+      })
+      return
+    }
+
     setIsSubmitting(true)
 
     try {
@@ -310,15 +320,20 @@ export const UserManagementScreen: React.FC = () => {
         updated_at: new Date().toISOString(),
       }
 
-      const { error: profError } = await supabase
+      const { data: updatedProfile, error: profError } = await supabase
         .from('profiles')
         .update(payload)
         .eq('id', selectedProfile.id)
+        .select('*')
+        .maybeSingle()
 
       if (profError) throw new Error(profError.message)
+      if (!updatedProfile) {
+        throw new Error(MESSAGES.users.profileUpdateNoRows)
+      }
 
-      // Also sync leave credits to leave_balances table
-      await supabase
+      // Also sync leave credits to leave_balances table and confirm write errors
+      const { error: balError } = await supabase
         .from('leave_balances')
         .update({
           vacation_credits: Number(vacationCredits),
@@ -327,6 +342,10 @@ export const UserManagementScreen: React.FC = () => {
           updated_at: new Date().toISOString(),
         })
         .eq('user_id', selectedProfile.id)
+        .select('user_id')
+        .maybeSingle()
+
+      if (balError) throw new Error(balError.message)
 
       // Save confidential compensation if MHO_ADMIN and monthlySalary is provided
       let salaryWarning = false
@@ -346,25 +365,23 @@ export const UserManagementScreen: React.FC = () => {
       }
 
       setProfiles((prev) =>
-        prev.map((p) =>
-          p.id === selectedProfile.id
-            ? {
-                ...p,
-                ...payload,
-              }
-            : p
-        )
+        prev.map((p) => (p.id === selectedProfile.id ? updatedProfile : p))
       )
+      await queryClient.invalidateQueries({ queryKey: ['personnel-directory'] })
+      void refreshAvailableProfiles()
+      if (selectedProfile.id === currentUserId) {
+        void refreshProfile()
+      }
 
       if (salaryWarning) {
         showToast({
           type: 'warning',
-          message: MESSAGES.users.profileSalaryWarning(fullName),
+          message: MESSAGES.users.profileSalaryWarning(updatedProfile.full_name || fullName),
         })
       } else {
         showToast({
           type: 'success',
-          message: MESSAGES.users.profileUpdated(fullName),
+          message: MESSAGES.users.profileUpdated(updatedProfile.full_name || fullName),
         })
       }
 
@@ -641,7 +658,7 @@ export const UserManagementScreen: React.FC = () => {
                       <th className="py-3 px-4">Employee</th>
                       <th className="py-3 px-4">Role</th>
                       <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Position</th>
+                      <th className="py-3 px-4">Position &amp; Barangay</th>
                       <th className="py-3 px-4">Leave Credits (VL / SL / EL)</th>
                       <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
@@ -701,7 +718,12 @@ export const UserManagementScreen: React.FC = () => {
                           </td>
 
                           <td className="py-3.5 px-4 text-slate-600">
-                            {p.position || '—'}
+                            <div>{p.position || '—'}</div>
+                            <div className="text-2xs text-slate-500 mt-0.5">
+                              {p.barangay_id
+                                ? barangays.find((b) => b.id === p.barangay_id)?.name || 'Assigned Station'
+                                : 'Unassigned'}
+                            </div>
                           </td>
 
                           <td className="py-3.5 px-4 text-slate-700 font-mono text-2xs">

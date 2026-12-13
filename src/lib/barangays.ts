@@ -12,6 +12,13 @@ export interface BarangayRecord {
   role_quotas?: Record<string, number>
 }
 
+export function isValidUuid(value: string | null | undefined): boolean {
+  return Boolean(
+    value &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim())
+  )
+}
+
 export const EMPLOYMENT_STATUS_OPTIONS = [
   'Permanent',
   'Casual',

@@ -117,6 +117,10 @@ export const MESSAGES = {
     profileUpdated: (name: string) => `Profile for "${name}" updated successfully.`,
     profileSalaryWarning: (name: string) =>
       `Profile for "${name}" saved, but confidential salary could not be updated.`,
+    profileUpdateNoRows:
+      'Profile update did not save in the database (0 rows modified). Confirm you are signed in as MHO_ADMIN and migration 0016 has been applied.',
+    barangaySyncRequired:
+      'Barangay directory has not synced from Supabase yet. Click Refresh before assigning a barangay.',
     profileUpdateFailed: (detail: string) => `Failed to update user: ${detail}`,
   },
 

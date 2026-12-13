@@ -82,6 +82,7 @@ interface DevRoleContextType {
   currentUser: Profile
   availableProfiles: Profile[]
   setCurrentUser: (user: Profile) => void
+  refreshProfiles: () => Promise<void>
   isLoading: boolean
 }
 
@@ -175,6 +176,7 @@ export const DevRoleProvider: React.FC<{ children: React.ReactNode }> = ({ child
         currentUser: resolvedCurrentUser,
         availableProfiles,
         setCurrentUser,
+        refreshProfiles: fetchProfiles,
         isLoading: authLoading,
       }}
     >
