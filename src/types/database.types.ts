@@ -30,6 +30,10 @@ export type ActingAsRole =
   | 'higher_authority'
   | 'admin'
 
+export type StaffCadre = 'Physician' | 'Nurse' | 'Midwife' | 'MedTech' | 'Admin/Support' | 'Other'
+export type SeparationStatus = 'Active' | 'Retired' | 'Terminated' | 'Resigned'
+export type UnitType = 'Main MHO' | 'BHU'
+
 export type CommutationType = 'requested' | 'not_requested'
 export type RecommendationType = 'for_approval' | 'for_disapproval'
 
@@ -80,6 +84,14 @@ export interface Database {
           supervisor_id?: string | null
           employment_status?: string
           contact_number?: string | null
+          staff_cadre?: StaffCadre
+          separation_status?: SeparationStatus
+          separation_date?: string | null
+          separation_reason?: string | null
+          license_number?: string | null
+          license_type?: string | null
+          license_expiry_date?: string | null
+          privacy_accepted_at?: string | null
           vacation_credits: number
           sick_credits: number
           emergency_credits: number
@@ -101,6 +113,14 @@ export interface Database {
           supervisor_id?: string | null
           employment_status?: string
           contact_number?: string | null
+          staff_cadre?: StaffCadre
+          separation_status?: SeparationStatus
+          separation_date?: string | null
+          separation_reason?: string | null
+          license_number?: string | null
+          license_type?: string | null
+          license_expiry_date?: string | null
+          privacy_accepted_at?: string | null
           vacation_credits?: number
           sick_credits?: number
           emergency_credits?: number
@@ -122,6 +142,14 @@ export interface Database {
           supervisor_id?: string | null
           employment_status?: string
           contact_number?: string | null
+          staff_cadre?: StaffCadre
+          separation_status?: SeparationStatus
+          separation_date?: string | null
+          separation_reason?: string | null
+          license_number?: string | null
+          license_type?: string | null
+          license_expiry_date?: string | null
+          privacy_accepted_at?: string | null
           vacation_credits?: number
           sick_credits?: number
           emergency_credits?: number
@@ -136,18 +164,36 @@ export interface Database {
           id: string
           name: string
           municipality: string
+          unit_type?: UnitType
+          facility_name?: string | null
+          authorized_slots?: number
+          min_duty_staff?: number
+          role_quotas?: Json
+          is_active?: boolean
           created_at: string
         }
         Insert: {
           id?: string
           name: string
           municipality?: string
+          unit_type?: UnitType
+          facility_name?: string | null
+          authorized_slots?: number
+          min_duty_staff?: number
+          role_quotas?: Json
+          is_active?: boolean
           created_at?: string
         }
         Update: {
           id?: string
           name?: string
           municipality?: string
+          unit_type?: UnitType
+          facility_name?: string | null
+          authorized_slots?: number
+          min_duty_staff?: number
+          role_quotas?: Json
+          is_active?: boolean
           created_at?: string
         }
         Relationships: []
@@ -356,7 +402,14 @@ export interface Database {
         Row: {
           id: number
           user_id: string | null
+          actor_id?: string | null
           action_type: string
+          table_name?: string | null
+          record_id?: string | null
+          operation?: string | null
+          old_values?: Json | null
+          new_values?: Json | null
+          changed_fields?: string[] | null
           description: string
           ip_address: string | null
           created_at: string
@@ -364,7 +417,14 @@ export interface Database {
         Insert: {
           id?: never
           user_id?: string | null
+          actor_id?: string | null
           action_type: string
+          table_name?: string | null
+          record_id?: string | null
+          operation?: string | null
+          old_values?: Json | null
+          new_values?: Json | null
+          changed_fields?: string[] | null
           description: string
           ip_address?: string | null
           created_at?: string
@@ -372,7 +432,14 @@ export interface Database {
         Update: {
           id?: never
           user_id?: string | null
+          actor_id?: string | null
           action_type?: string
+          table_name?: string | null
+          record_id?: string | null
+          operation?: string | null
+          old_values?: Json | null
+          new_values?: Json | null
+          changed_fields?: string[] | null
           description?: string
           ip_address?: string | null
           created_at?: string
@@ -575,8 +642,33 @@ export interface Database {
           p_approved_days_without_pay?: number | null
           p_approved_others?: string | null
           p_remarks?: string | null
+          p_critical_override?: boolean
         }
         Returns: Database['public']['Tables']['leave_applications']['Row']
+      }
+      upsert_facility_bhu: {
+        Args: {
+          p_id?: string | null
+          p_name?: string | null
+          p_municipality?: string
+          p_unit_type?: UnitType
+          p_facility_name?: string | null
+          p_authorized_slots?: number
+          p_min_duty_staff?: number
+          p_role_quotas?: Json
+        }
+        Returns: Database['public']['Tables']['barangays']['Row']
+      }
+      accept_privacy_notice: {
+        Args: Record<string, never>
+        Returns: string
+      }
+      log_data_privacy_event: {
+        Args: {
+          p_action_type: string
+          p_description: string
+        }
+        Returns: undefined
       }
       reject_leave: {
         Args: {
