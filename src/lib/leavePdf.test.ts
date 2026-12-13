@@ -1,8 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { generateCsForm6PdfBytes, buildCsForm6Filename } from './leavePdf'
+import {
+  generateCsForm6PdfBytes,
+  buildCsForm6Filename,
+  resolveCsForm6Signatories,
+} from './leavePdf'
 import type { Tables } from '../types/database.types'
 
 type LeaveApplication = Tables<'leave_applications'>
+type Profile = Tables<'profiles'>
 
 const sampleApplication: LeaveApplication = {
   id: 7,
@@ -75,5 +80,53 @@ describe('leavePdf generator', () => {
     expect(pendingBytes.length).toBeGreaterThan(1000)
     expect(new TextDecoder().decode(approvedBytes.slice(0, 5))).toBe('%PDF-')
     expect(new TextDecoder().decode(pendingBytes.slice(0, 5))).toBe('%PDF-')
+  })
+
+  it('resolves Acting Head OIC and Next Higher Authority (HRMO) signatories accurately', () => {
+    const profiles = [
+      {
+        id: 'u-head',
+        full_name: 'Joanne Marie V. Dueñas',
+        position: 'Municipal Health Officer',
+        role: 'MHO_HEAD',
+      },
+      {
+        id: 'u-hrmo',
+        full_name: 'Catherine C. Gatchalian',
+        position: 'MGDH I - HRMO',
+        role: 'MHO_ADMIN',
+      },
+      {
+        id: 'u-sup',
+        full_name: 'Nurse Supervisor',
+        position: 'Public Health Nurse III',
+        role: 'STAFF',
+      },
+    ] as unknown as Profile[]
+
+    const higherResolved = resolveCsForm6Signatories(
+      {
+        ...sampleApplication,
+        user_id: 'u-head',
+        recommended_by: 'u-sup',
+        processed_by_admin_id: 'u-hrmo',
+        acting_as: 'higher_authority',
+      },
+      profiles
+    )
+    expect(higherResolved.supervisorName).toBe('Nurse Supervisor')
+    expect(higherResolved.approverName).toBe('Catherine C. Gatchalian')
+    expect(higherResolved.approverTitle).toBe('MGDH I - HRMO')
+
+    const oicResolved = resolveCsForm6Signatories(
+      {
+        ...sampleApplication,
+        processed_by_admin_id: 'u-sup',
+        acting_as: 'acting_head',
+      },
+      profiles
+    )
+    expect(oicResolved.approverName).toBe('Nurse Supervisor')
+    expect(oicResolved.approverTitle).toBe('Acting MHO Head / OIC')
   })
 })
