@@ -11,8 +11,6 @@ import {
   Phone,
   X,
   Loader2,
-  CheckCircle2,
-  XCircle,
   Building2,
   Eye,
   EyeOff,
@@ -21,11 +19,14 @@ import {
 import { supabase } from '../../lib/supabase'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
+import { useToast } from '../../context/ToastContext'
 import {
   useBarangays,
   EMPLOYMENT_STATUS_OPTIONS,
   type BarangayRecord,
 } from '../../lib/barangays'
+import { MESSAGES, getErrorMessage } from '../../lib/messages'
+import { facilitySchema, getZodFieldErrors } from '../../lib/validation'
 import {
   computeFacilityVacancies,
   getLicenseStatus,
@@ -39,6 +40,8 @@ import { PageHeader } from '../../components/PageHeader'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
 import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
+import { Modal } from '../../components/Modal'
+import { FieldErrorPopover } from '../../components/FieldPopover'
 import { PersonnelDirectorySkeleton } from './PersonnelDirectorySkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import type { Database } from '../../types/database.types'
@@ -86,8 +89,9 @@ export const PersonnelByBarangayScreen: React.FC = () => {
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [approvedLeaves, setApprovedLeaves] = useState<LeaveApplication[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(true)
+  const { showToast } = useToast()
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
+  const [facFieldErrors, setFacFieldErrors] = useState<Partial<Record<'name', string>>>({})
 
   // Filters & Privacy Toggle
   const [barangayFilter, setBarangayFilter] = useState<string>('ALL')
@@ -326,16 +330,16 @@ export const PersonnelByBarangayScreen: React.FC = () => {
     if (targetProfile && formBarangayId) {
       const lic = getLicenseStatus(targetProfile.license_expiry_date, todayIso)
       if (lic.restrictDeployment) {
-        setFeedback({
+        showToast({
           type: 'error',
-          message: `Deployment restricted: ${targetProfile.full_name} has an expired professional license (${targetProfile.license_expiry_date}). Renew license in User Management before deploying to a BHU.`,
+          title: 'Deployment Restricted',
+          message: `${targetProfile.full_name} has an expired professional license (${targetProfile.license_expiry_date}). Renew license in User Management before deploying to a BHU.`,
         })
         return
       }
     }
 
     setIsSaving(true)
-    setFeedback(null)
 
     try {
       const { data: updated, error } = await supabase.rpc('update_personnel_assignment', {
@@ -369,15 +373,15 @@ export const PersonnelByBarangayScreen: React.FC = () => {
         profiles.find((p) => p.id === editingEmployeeId)?.full_name || 'Employee'
       const brgyName =
         barangays.find((b) => b.id === formBarangayId)?.name || 'Unassigned'
-      setFeedback({
+      showToast({
         type: 'success',
-        message: `Updated assignment for ${targetName} (${brgyName}).`,
+        message: MESSAGES.barangay.assignSaved(targetName, brgyName),
       })
       setIsModalOpen(false)
     } catch (err) {
-      setFeedback({
+      showToast({
         type: 'error',
-        message: `Failed to save assignment: ${err instanceof Error ? err.message : String(err)}`,
+        message: MESSAGES.barangay.assignFailed(getErrorMessage(err)),
       })
     } finally {
       setIsSaving(false)
@@ -391,13 +395,23 @@ export const PersonnelByBarangayScreen: React.FC = () => {
     setFacUnitType(b?.unit_type ?? 'BHU')
     setFacAuthorizedSlots(b?.authorized_slots ?? 2)
     setFacMinDutyStaff(b?.min_duty_staff ?? 1)
+    setFacFieldErrors({})
     setIsFacilityModalOpen(true)
   }
 
   const handleSaveFacility = async (e: React.FormEvent) => {
     e.preventDefault()
+    const errs = getZodFieldErrors(facilitySchema, {
+      name: facName,
+      authorizedSlots: facAuthorizedSlots,
+      minDutyStaff: facMinDutyStaff,
+    })
+    if (Object.keys(errs).length > 0) {
+      setFacFieldErrors(errs)
+      return
+    }
+    setFacFieldErrors({})
     setIsSavingFacility(true)
-    setFeedback(null)
     try {
       const { error } = await supabase.rpc('upsert_facility_bhu', {
         p_id: facId,
@@ -412,11 +426,11 @@ export const PersonnelByBarangayScreen: React.FC = () => {
       await refreshBarangays()
       await fetchData()
       setIsFacilityModalOpen(false)
-      setFeedback({ type: 'success', message: 'BHU / Facility staffing configuration saved.' })
+      showToast({ type: 'success', message: MESSAGES.barangay.facilitySaved })
     } catch (err) {
-      setFeedback({
+      showToast({
         type: 'error',
-        message: `Failed to save BHU configuration: ${err instanceof Error ? err.message : String(err)}`,
+        message: MESSAGES.barangay.facilityFailed(getErrorMessage(err)),
       })
     } finally {
       setIsSavingFacility(false)
@@ -478,39 +492,11 @@ export const PersonnelByBarangayScreen: React.FC = () => {
         }
       />
 
-      {feedback && (
-        <div
-          role="alert"
-          className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-xs font-semibold shadow-2xs ${
-            feedback.type === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-red-200 bg-red-50 text-red-800'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-            ) : (
-              <XCircle className="h-4 w-4 shrink-0 text-red-600" />
-            )}
-            <span>{feedback.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="rounded p-1 hover:bg-black/5"
-            aria-label="Dismiss"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
       {/* Municipality & Facility Staffing Dashboard Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
           <div className="text-2xs font-bold uppercase text-slate-500">Active Personnel</div>
-          <div className="mt-1 text-2xl font-black text-slate-900">
+          <div className="mt-1 type-kpi-value text-slate-900">
             {overallTotals.totalEmployees}
           </div>
           <div className="text-3xs text-slate-500 mt-0.5">
@@ -520,13 +506,13 @@ export const PersonnelByBarangayScreen: React.FC = () => {
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
           <div className="text-2xs font-bold uppercase text-slate-500">BHU / Stations</div>
-          <div className="mt-1 text-2xl font-black text-teal-800">{barangays.length}</div>
+          <div className="mt-1 type-kpi-value text-teal-800">{barangays.length}</div>
           <div className="text-3xs text-slate-500 mt-0.5">MHO &amp; Barangay Health Units</div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
           <div className="text-2xs font-bold uppercase text-slate-500">Vacancies</div>
-          <div className="mt-1 text-2xl font-black text-indigo-700">
+          <div className="mt-1 type-kpi-value text-indigo-700">
             {overallTotals.totalAuthorizedSlots > 0 ? overallTotals.totalVacancies : '—'}
           </div>
           <div className="text-3xs text-slate-500 mt-0.5">
@@ -538,7 +524,7 @@ export const PersonnelByBarangayScreen: React.FC = () => {
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
           <div className="text-2xs font-bold uppercase text-slate-500">On Leave Today</div>
-          <div className="mt-1 text-2xl font-black text-amber-600">
+          <div className="mt-1 type-kpi-value text-amber-600">
             {overallTotals.onLeaveCount}
           </div>
           <div className="text-3xs text-slate-500 mt-0.5">
@@ -549,7 +535,7 @@ export const PersonnelByBarangayScreen: React.FC = () => {
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
           <div className="text-2xs font-bold uppercase text-slate-500">Staff-Mix Alerts</div>
           <div
-            className={`mt-1 text-2xl font-black ${
+            className={`mt-1 type-kpi-value ${
               overallTotals.mixImbalanceCount > 0 ? 'text-amber-600' : 'text-emerald-600'
             }`}
           >
@@ -561,7 +547,7 @@ export const PersonnelByBarangayScreen: React.FC = () => {
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
           <div className="text-2xs font-bold uppercase text-slate-500">Expired Licenses</div>
           <div
-            className={`mt-1 text-2xl font-black ${
+            className={`mt-1 type-kpi-value ${
               overallTotals.expiredLicenseCount > 0 ? 'text-rose-600' : 'text-emerald-600'
             }`}
           >
@@ -842,27 +828,32 @@ export const PersonnelByBarangayScreen: React.FC = () => {
       )}
 
       {/* Assign / Edit Barangay Assignment Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-modal space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <MapPin className="h-5 w-5 text-teal-700" />
-                <h3 className="text-sm font-bold text-slate-900">
-                  Assign / Update Barangay Deployment
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                aria-label="Close modal"
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      <Modal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title="Assign / Update Barangay Deployment"
+        maxWidthClass="max-w-md"
+        preventClose={isSaving}
+      >
+        <div className="p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <MapPin className="h-5 w-5 text-teal-700" />
+              <h3 className="font-display text-lg font-bold text-slate-900">
+                Assign / Update Barangay Deployment
+              </h3>
             </div>
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(false)}
+              aria-label="Close modal"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
 
-            <form onSubmit={handleSaveAssignment} className="space-y-4 text-xs">
+          <form onSubmit={handleSaveAssignment} noValidate className="space-y-4 text-xs">
               <div className="space-y-1.5">
                 <label className="block font-bold text-slate-700" htmlFor="assignEmployeeSelect">
                   Employee *
@@ -967,42 +958,56 @@ export const PersonnelByBarangayScreen: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
         </div>
-      )}
+      </Modal>
       {/* BHU / Facility Quota & Multi-BHU Scaling Modal */}
-      {isFacilityModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-modal space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <Building2 className="h-5 w-5 text-teal-700" />
-                <h3 className="text-sm font-bold text-slate-900">
-                  {facId ? 'Configure Facility / BHU Quotas' : 'Add Barangay Health Unit (BHU)'}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsFacilityModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      <Modal
+        isOpen={isFacilityModalOpen}
+        onClose={() => setIsFacilityModalOpen(false)}
+        title={facId ? 'Configure Facility / BHU Quotas' : 'Add Barangay Health Unit (BHU)'}
+        maxWidthClass="max-w-md"
+        preventClose={isSavingFacility}
+      >
+        <div className="p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-5 w-5 text-teal-700" />
+              <h3 className="font-display text-lg font-bold text-slate-900">
+                {facId ? 'Configure Facility / BHU Quotas' : 'Add Barangay Health Unit (BHU)'}
+              </h3>
             </div>
+            <button
+              type="button"
+              onClick={() => setIsFacilityModalOpen(false)}
+              aria-label="Close facility modal"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
 
-            <form onSubmit={handleSaveFacility} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Barangay / Unit Name *</label>
-                <input
-                  type="text"
-                  required
-                  disabled={Boolean(facId)}
-                  value={facName}
-                  onChange={(e) => setFacName(e.target.value)}
-                  placeholder="e.g. Poblacion BHU II"
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs disabled:bg-slate-100"
-                />
-              </div>
+          <form onSubmit={handleSaveFacility} noValidate className="space-y-3 text-xs">
+            <div className="relative">
+              <label className="block font-bold text-slate-700 mb-1" htmlFor="facNameInput">
+                Barangay / Unit Name *
+              </label>
+              <FieldErrorPopover id="facName-error" message={facFieldErrors.name} />
+              <input
+                id="facNameInput"
+                type="text"
+                disabled={Boolean(facId)}
+                value={facName}
+                aria-invalid={Boolean(facFieldErrors.name)}
+                onChange={(e) => {
+                  setFacName(e.target.value)
+                  if (facFieldErrors.name) setFacFieldErrors({})
+                }}
+                placeholder="e.g. Poblacion BHU II"
+                className={`h-9 w-full rounded-lg border bg-white px-3 text-xs disabled:bg-slate-100 ${
+                  facFieldErrors.name ? 'border-red-400' : 'border-slate-300'
+                }`}
+              />
+            </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Municipality / LGU</label>
@@ -1068,9 +1073,8 @@ export const PersonnelByBarangayScreen: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
         </div>
-      )}
+      </Modal>
     </div>
   )
 }
