@@ -2,6 +2,58 @@ import { PDFDocument, StandardFonts, rgb, degrees, PageSizes } from 'pdf-lib'
 import type { Database, CreditsSnapshot } from '../types/database.types'
 
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
+type Profile = Database['public']['Tables']['profiles']['Row']
+
+export interface ResolvedCsForm6Signatories {
+  supervisorName: string | null
+  approverName: string
+  approverTitle: string
+}
+
+/**
+ * Resolves the actual Direct Supervisor (7.B) and deciding Executive Approver (7.C/7.D)
+ * so Acting MHO Head / OIC and Next Higher Authority decisions display on CS Form No. 6.
+ */
+export function resolveCsForm6Signatories(
+  application: LeaveApplication | null | undefined,
+  profiles: Profile[] = [],
+  fallbackMhoName = 'Joanne Marie V. Dueñas',
+  fallbackMhoTitle = 'Municipal Health Officer'
+): ResolvedCsForm6Signatories {
+  if (!application) {
+    return { supervisorName: null, approverName: fallbackMhoName, approverTitle: fallbackMhoTitle }
+  }
+
+  const applicantProfile = application.user_id
+    ? profiles.find((p) => p.id === application.user_id)
+    : undefined
+  const supId = application.recommended_by || applicantProfile?.supervisor_id || null
+  const supervisorName = supId ? profiles.find((p) => p.id === supId)?.full_name ?? null : null
+
+  const approverProfile = application.processed_by_admin_id
+    ? profiles.find((p) => p.id === application.processed_by_admin_id)
+    : undefined
+
+  if (application.acting_as === 'acting_head') {
+    return {
+      supervisorName,
+      approverName: approverProfile?.full_name || fallbackMhoName,
+      approverTitle: 'Acting MHO Head / OIC',
+    }
+  }
+  if (application.acting_as === 'higher_authority') {
+    return {
+      supervisorName,
+      approverName: approverProfile?.full_name || fallbackMhoName,
+      approverTitle: approverProfile?.position?.trim() || 'Next Higher Authority',
+    }
+  }
+  return {
+    supervisorName,
+    approverName: approverProfile?.full_name || fallbackMhoName,
+    approverTitle: fallbackMhoTitle,
+  }
+}
 
 export interface CsForm6PdfOptions {
   mode: 'blank' | 'filled'
