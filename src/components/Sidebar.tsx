@@ -15,7 +15,9 @@ import {
 } from 'lucide-react'
 import { useDevRole } from '../context/DevRoleContext'
 import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
 import { isRouteAllowed } from '../lib/permissions'
+import { MESSAGES, getErrorMessage } from '../lib/messages'
 import { supabase } from '../lib/supabase'
 import { useApprovalAuthority } from '../lib/leaveStatus'
 import mhoLogoPng from '../assets/MHO_logo_cropped.png'
@@ -140,6 +142,7 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => {
   const { currentUser, availableProfiles } = useDevRole()
   const { user: authUser, role: authRole, signOut } = useAuth()
+  const { showToast } = useToast()
   const activeRole: UserRole = authRole || currentUser.role
   const activeUserId = authUser?.id || currentUser.id
   const { canAccessApprovals, pendingCount, isActiveDelegate } = useApprovalAuthority(
@@ -345,7 +348,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
             try {
               await signOut()
             } catch (e) {
-              console.error('Sign out error:', e)
+              showToast({
+                type: 'error',
+                message: getErrorMessage(e, MESSAGES.auth.signOutFailed),
+              })
             }
             if (isMobile && onClose) onClose()
           }}
