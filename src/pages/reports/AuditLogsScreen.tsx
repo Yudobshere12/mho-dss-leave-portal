@@ -209,7 +209,7 @@ export const AuditLogsScreen: React.FC = () => {
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs flex items-center justify-between">
           <div>
             <div className="text-2xs font-bold text-slate-500 uppercase">Approved Leaves</div>
-            <div className="text-2xl font-black text-emerald-600 mt-1">{totalApproved}</div>
+            <div className="type-kpi-value text-emerald-600 mt-1">{totalApproved}</div>
           </div>
           <div className="h-9 w-9 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center">
             <CheckCircle2 className="h-5 w-5" />
@@ -219,7 +219,7 @@ export const AuditLogsScreen: React.FC = () => {
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs flex items-center justify-between">
           <div>
             <div className="text-2xs font-bold text-slate-500 uppercase">Pending In Queue</div>
-            <div className="text-2xl font-black text-amber-600 mt-1">{totalPending}</div>
+            <div className="type-kpi-value text-amber-600 mt-1">{totalPending}</div>
           </div>
           <div className="h-9 w-9 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center">
             <Clock className="h-5 w-5" />
@@ -229,7 +229,7 @@ export const AuditLogsScreen: React.FC = () => {
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs flex items-center justify-between">
           <div>
             <div className="text-2xs font-bold text-slate-500 uppercase">Disapproved / Rejected</div>
-            <div className="text-2xl font-black text-rose-600 mt-1">{totalRejected}</div>
+            <div className="type-kpi-value text-rose-600 mt-1">{totalRejected}</div>
           </div>
           <div className="h-9 w-9 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center">
             <XCircle className="h-5 w-5" />
@@ -315,7 +315,7 @@ export const AuditLogsScreen: React.FC = () => {
         <div className="p-3.5 border-b border-slate-100 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Shield className="h-4 w-4 text-teal-700" />
-            <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+            <h2 className="type-section-title text-slate-900">
               Audit Ledger ({filteredLogs.length})
             </h2>
           </div>
