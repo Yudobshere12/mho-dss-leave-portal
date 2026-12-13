@@ -20,7 +20,6 @@ import {
   Download,
   WifiOff,
   RefreshCw,
-  ShieldCheck,
 } from 'lucide-react'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
@@ -37,7 +36,7 @@ import {
   type QueuedOfflineLeave,
 } from '../../utils/offlineQueue'
 import { isActiveEmployed, hasPaidLeaveEntitlement } from '../../utils/workforce'
-import { RA10173_PRIVACY_NOTICE } from '../../utils/privacy'
+import { PrivacyNoticeLink } from '../../components/PrivacyNoticeLink'
 import { PageHeader } from '../../components/PageHeader'
 import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
 import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
@@ -1064,11 +1063,6 @@ export const LeaveFilingPage: React.FC = () => {
                   </span>
                 </div>
               </div>
-              {/* RA 10173 Data Privacy Reminder */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-start gap-2 text-3xs text-slate-600">
-                <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
-                <span>{RA10173_PRIVACY_NOTICE}</span>
-              </div>
             </div>
           </section>
 
@@ -1513,11 +1507,6 @@ export const LeaveFilingPage: React.FC = () => {
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-hidden focus:ring-2 focus:ring-teal-700/15"
                 />
               </div>
-              {/* RA 10173 Data Privacy Reminder */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-start gap-2 text-3xs text-slate-600">
-                <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
-                <span>{RA10173_PRIVACY_NOTICE}</span>
-              </div>
             </div>
           </section>
 
@@ -1676,10 +1665,9 @@ export const LeaveFilingPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-              {/* RA 10173 Data Privacy Reminder */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-start gap-2 text-3xs text-slate-600">
-                <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
-                <span>{RA10173_PRIVACY_NOTICE}</span>
+              {/* Compact RA 10173 Data Privacy Link */}
+              <div className="px-1 pt-1">
+                <PrivacyNoticeLink prefixText="Leave and medical details are protected under" linkLabel="RA No. 10173 (Read Full Privacy Notice)" />
               </div>
             </div>
           </section>
