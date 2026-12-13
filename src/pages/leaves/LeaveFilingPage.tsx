@@ -4,8 +4,6 @@ import {
   Calendar,
   Send,
   Loader2,
-  AlertCircle,
-  CheckCircle2,
   AlertTriangle,
   Clock,
   UserCheck,
@@ -23,10 +21,13 @@ import {
 } from 'lucide-react'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
+import { useToast } from '../../context/ToastContext'
 import { supabase } from '../../lib/supabase'
 import { countWorkingDays } from '../../utils/weekday'
 import { useBarangays } from '../../lib/barangays'
 import { downloadCsForm6Pdf } from '../../lib/leavePdf'
+import { MESSAGES, getErrorMessage } from '../../lib/messages'
+import { DEFAULT_ADVANCE_NOTICE_DAYS } from '../../lib/validation'
 import {
   useOnlineStatus,
   getOfflineLeaveQueue,
@@ -41,6 +42,8 @@ import { PageHeader } from '../../components/PageHeader'
 import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
 import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
 import { DssAdvisoryCard } from '../../components/DssAdvisoryCard'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { FieldErrorPopover } from '../../components/FieldPopover'
 import { parseDssFromRpc } from '../../lib/dssPresenter'
 import { FALLBACK_LEAVE_TYPES, type LeaveTypeRecord } from '../../lib/leaveTypes'
 import { useSystemSettings } from '../../lib/systemSettings'
@@ -81,6 +84,7 @@ interface FieldErrors {
 export const LeaveFilingPage: React.FC = () => {
   const { user, loading: authLoading } = useAuth()
   const { currentUser, availableProfiles, isLoading: devRoleLoading } = useDevRole()
+  const { showToast } = useToast()
   const { settings, isLoading: settingsLoading } = useSystemSettings()
   const { barangays } = useBarangays()
 
@@ -131,9 +135,7 @@ export const LeaveFilingPage: React.FC = () => {
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [submitSuccess, setSubmitSuccess] = useState<string | null>(null)
   const [lastSubmittedApp, setLastSubmittedApp] = useState<Database['public']['Tables']['leave_applications']['Row'] | null>(null)
-  const [submitError, setSubmitError] = useState<string | null>(null)
 
   // Live DSS RPC check state
   const [dssRecommendation, setDssRecommendation] = useState<string>('')
@@ -144,6 +146,7 @@ export const LeaveFilingPage: React.FC = () => {
   const isOnline = useOnlineStatus()
   const [offlineQueue, setOfflineQueue] = useState<QueuedOfflineLeave[]>(() => getOfflineLeaveQueue())
   const [isSyncingOffline, setIsSyncingOffline] = useState<boolean>(false)
+  const [discardOfflineTarget, setDiscardOfflineTarget] = useState<QueuedOfflineLeave | null>(null)
 
   const canFileSelf = ['STAFF', 'MHO_ADMIN', 'MHO_HEAD'].includes(currentUser.role)
   const canFileOnBehalf = ['MHO_ADMIN', 'MHO_HEAD'].includes(currentUser.role)
@@ -426,56 +429,67 @@ export const LeaveFilingPage: React.FC = () => {
     }
   }, [effectiveApplicantProfile, selectedTypeConfig, totalDays, todayIso])
 
-  // Inline validation errors
+  // Inline validation errors (anchored via floating popovers — zero layout shift)
   const fieldErrors: FieldErrors = useMemo(() => {
     const errs: FieldErrors = {}
 
     if (filingMode === 'ON_BEHALF' && targetType === 'WALK_IN' && !walkInName.trim()) {
-      errs.walkInName = 'Walk-in employee full name is required.'
+      errs.walkInName = MESSAGES.leaveFiling.walkInNameRequired
     }
 
     if (!positionAtFiling.trim()) {
-      errs.positionAtFiling = 'Position title is required.'
+      errs.positionAtFiling = MESSAGES.leaveFiling.positionRequired
     }
 
     if (leaveType === 'OTHER' && !otherLeaveType.trim()) {
-      errs.otherLeaveType = 'Please specify the leave category.'
+      errs.otherLeaveType = MESSAGES.leaveFiling.otherCategoryRequired
     }
 
     if (isVLorSPL && !detailSpecify.trim()) {
-      errs.detailSpecify = 'Please specify the destination or location.'
+      errs.detailSpecify = MESSAGES.leaveFiling.destinationRequired
     } else if (isOther && !detailSpecify.trim()) {
-      errs.detailSpecify = 'Please specify details for this leave request.'
+      errs.detailSpecify = MESSAGES.leaveFiling.otherDetailsRequired
     }
 
     if ((isSL || isSLBW) && !detailIllness.trim()) {
       errs.detailIllness = isSLBW
-        ? 'Please specify the gynecological disorder or procedure.'
-        : 'Please specify the illness or diagnosis.'
+        ? MESSAGES.leaveFiling.gyneProcedureRequired
+        : MESSAGES.leaveFiling.illnessRequired
     }
 
     if (!startDate) {
-      errs.startDate = 'Start date is required.'
+      errs.startDate = MESSAGES.leaveFiling.startDateRequired
     } else if (isTooEarlyForAdvanceNotice) {
-      errs.startDate = `Must be at least ${selectedTypeConfig?.min_advance_days || 5} days ahead (earliest: ${minStartDate}).`
+      errs.startDate = MESSAGES.leaveFiling.advanceNotice(
+        selectedTypeConfig?.min_advance_days || DEFAULT_ADVANCE_NOTICE_DAYS,
+        minStartDate
+      )
     }
 
     if (!endDate) {
-      errs.endDate = 'End date is required.'
+      errs.endDate = MESSAGES.leaveFiling.endDateRequired
     } else if (startDate && endDate < startDate) {
-      errs.endDate = 'End date cannot be earlier than start date.'
+      errs.endDate = MESSAGES.leaveFiling.endDateBeforeStart
     }
 
     if (startDate && endDate && endDate >= startDate && totalDays <= 0) {
-      errs.workingDays = 'Selected range contains no working days (weekends/holidays only).'
+      errs.workingDays = MESSAGES.leaveFiling.noWorkingDays
     }
 
     if (effectiveApplicantProfile && totalDays > 0) {
       const chargedTo = selectedTypeConfig?.charged_to ?? 'NONE'
       if (chargedTo === 'VL' && totalDays > effectiveApplicantProfile.vacation_credits) {
-        errs.balance = `Requested ${totalDays} day(s) exceeds available Vacation Leave credits (${effectiveApplicantProfile.vacation_credits.toFixed(2)}).`
+        errs.balance = MESSAGES.leaveFiling.insufficientBalance(
+          'Vacation Leave',
+          totalDays,
+          effectiveApplicantProfile.vacation_credits
+        )
       } else if (chargedTo === 'SL' && totalDays > effectiveApplicantProfile.sick_credits) {
-        errs.balance = `Requested ${totalDays} day(s) exceeds available Sick Leave credits (${effectiveApplicantProfile.sick_credits.toFixed(2)}).`
+        errs.balance = MESSAGES.leaveFiling.insufficientBalance(
+          'Sick Leave',
+          totalDays,
+          effectiveApplicantProfile.sick_credits
+        )
       }
     }
 
@@ -513,7 +527,6 @@ export const LeaveFilingPage: React.FC = () => {
   const handleSyncOfflineQueue = async () => {
     if (!isOnline || offlineQueue.length === 0) return
     setIsSyncingOffline(true)
-    setSubmitError(null)
     try {
       const result = await syncOfflineLeaveQueue(async (queuedPayload) => {
         const { error } = await supabase.from('leave_applications').insert(queuedPayload)
@@ -521,16 +534,18 @@ export const LeaveFilingPage: React.FC = () => {
       })
       setOfflineQueue(getOfflineLeaveQueue())
       if (result.syncedCount > 0) {
-        setSubmitSuccess(
-          `Synced ${result.syncedCount} offline-queued leave application(s) to the server.${
-            result.failed.length > 0 ? ` ${result.failed.length} failed and remain queued.` : ''
-          }`
-        )
+        showToast({
+          type: 'success',
+          title: 'Offline Queue Synced',
+          message: MESSAGES.leaveFiling.offlineSynced(result.syncedCount, result.failed.length),
+        })
       }
       if (result.failed.length > 0) {
-        setSubmitError(
-          `Could not sync ${result.failed.length} queued item(s): ${result.failed[0].error}`
-        )
+        showToast({
+          type: 'error',
+          title: 'Offline Sync Issue',
+          message: MESSAGES.leaveFiling.offlineSyncFailed(result.failed.length, result.failed[0].error),
+        })
       }
     } finally {
       setIsSyncingOffline(false)
@@ -540,21 +555,25 @@ export const LeaveFilingPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent, targetStatus: 'DRAFT' | 'SUBMITTED' = 'SUBMITTED') => {
     e.preventDefault()
     setHasAttemptedSubmit(true)
-    setSubmitError(null)
-    setSubmitSuccess(null)
 
     if (isApplicantSeparated) {
-      setSubmitError(
-        `Cannot file leave: employee account status is ${
+      showToast({
+        type: 'error',
+        title: 'Filing Blocked',
+        message: MESSAGES.leaveFiling.separatedBlocked(
           effectiveApplicantProfile?.separation_status || 'Inactive'
-        }.`
-      )
+        ),
+      })
       return
     }
 
     if (hasAnyError) {
       const firstError = Object.values(fieldErrors).find(Boolean)
-      setSubmitError(firstError || 'Please fix the highlighted fields before submitting.')
+      showToast({
+        type: 'warning',
+        title: 'Check Highlighted Fields',
+        message: firstError || MESSAGES.leaveFiling.fixHighlightedFields,
+      })
       return
     }
 
@@ -604,9 +623,11 @@ export const LeaveFilingPage: React.FC = () => {
           workingDays: totalDays,
         })
         setOfflineQueue(getOfflineLeaveQueue())
-        setSubmitSuccess(
-          `Offline mode: Application for ${effectiveEmployeeName} (${leaveType}, ${totalDays} working day(s)) saved to local offline queue. Sync once internet connection is restored.`
-        )
+        showToast({
+          type: 'info',
+          title: 'Queued Offline',
+          message: MESSAGES.leaveFiling.queuedOffline(effectiveEmployeeName || 'Applicant', leaveType, totalDays),
+        })
         setReason('')
         setStartDate('')
         setEndDate('')
@@ -624,11 +645,29 @@ export const LeaveFilingPage: React.FC = () => {
       const inserted = data?.[0] ?? null
       setLastSubmittedApp(inserted)
       const controlNum = inserted?.control_number || `Leave-${inserted?.id}`
-      setSubmitSuccess(
-        targetStatus === 'DRAFT'
-          ? `Leave application ${controlNum} saved as DRAFT. You can submit it anytime from your dashboard.`
-          : `Leave application ${controlNum} submitted under CS Form No. 6 and routed for review.`
-      )
+      showToast({
+        type: 'success',
+        title: targetStatus === 'DRAFT' ? 'Draft Saved' : 'Application Filed',
+        message:
+          targetStatus === 'DRAFT'
+            ? MESSAGES.leaveFiling.draftSaved(controlNum)
+            : MESSAGES.leaveFiling.submittedSuccess(controlNum),
+        action: inserted
+          ? {
+              label: 'Download CS Form 6',
+              onClick: () =>
+                downloadCsForm6Pdf({
+                  mode: 'filled',
+                  application: inserted,
+                  officeName: settings.office_name,
+                  hrmoName: settings.hrmo_name,
+                  hrmoTitle: settings.hrmo_title,
+                  mhoName: settings.mho_name,
+                  mhoTitle: settings.mho_title,
+                }),
+            }
+          : undefined,
+      })
 
       // Reset form fields
       setReason('')
@@ -642,8 +681,11 @@ export const LeaveFilingPage: React.FC = () => {
       setTouched({})
       if (targetType === 'WALK_IN') setWalkInName('')
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setSubmitError(`Failed to submit application: ${msg}`)
+      showToast({
+        type: 'error',
+        title: 'Submission Failed',
+        message: MESSAGES.leaveFiling.submitFailed(getErrorMessage(err)),
+      })
     } finally {
       setIsSubmitting(false)
     }
@@ -677,23 +719,45 @@ export const LeaveFilingPage: React.FC = () => {
       <PageHeader
         title={filingMode === 'ON_BEHALF' ? 'On-Behalf Leave Filing' : 'Apply for Leave'}
         action={
-          <button
-            type="button"
-            onClick={() =>
-              downloadCsForm6Pdf({
-                mode: 'blank',
-                officeName: settings.office_name,
-                hrmoName: settings.hrmo_name,
-                hrmoTitle: settings.hrmo_title,
-                mhoName: settings.mho_name,
-                mhoTitle: settings.mho_title,
-              })
-            }
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Download Blank Form
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {lastSubmittedApp && (
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsForm6Pdf({
+                    mode: 'filled',
+                    application: lastSubmittedApp,
+                    officeName: settings.office_name,
+                    hrmoName: settings.hrmo_name,
+                    hrmoTitle: settings.hrmo_title,
+                    mhoName: settings.mho_name,
+                    mhoTitle: settings.mho_title,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-800 transition-colors"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Last Filed PDF
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                downloadCsForm6Pdf({
+                  mode: 'blank',
+                  officeName: settings.office_name,
+                  hrmoName: settings.hrmo_name,
+                  hrmoTitle: settings.hrmo_title,
+                  mhoName: settings.mho_name,
+                  mhoTitle: settings.mho_title,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download Blank Form
+            </button>
+          </div>
         }
       />
 
@@ -770,9 +834,7 @@ export const LeaveFilingPage: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setOfflineQueue(removeOfflineLeaveItem(item.localId))
-                    }}
+                    onClick={() => setDiscardOfflineTarget(item)}
                     className="text-rose-700 font-semibold hover:underline"
                   >
                     Discard
@@ -810,7 +872,7 @@ export const LeaveFilingPage: React.FC = () => {
               <span className="text-3xs uppercase tracking-widest text-slate-400 font-semibold block">
                 Civil Service Form No. 6 (Revised 2020) &bull; Application for Leave
               </span>
-              <h2 className="text-sm font-bold text-white truncate">
+              <h2 className="font-display text-lg font-bold text-white truncate">
                 {settings.office_name} &bull; Municipality of Manolo Fortich
               </h2>
             </div>
@@ -821,47 +883,6 @@ export const LeaveFilingPage: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} noValidate className="p-5 md:p-6 space-y-6 text-xs">
-          {submitSuccess && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-bold text-sm">Application Filed Successfully</div>
-                  <div className="mt-0.5 text-emerald-800">{submitSuccess}</div>
-                </div>
-              </div>
-              {lastSubmittedApp && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadCsForm6Pdf({
-                      mode: 'filled',
-                      application: lastSubmittedApp,
-                      officeName: settings.office_name,
-                      hrmoName: settings.hrmo_name,
-                      hrmoTitle: settings.hrmo_title,
-                      mhoName: settings.mho_name,
-                      mhoTitle: settings.mho_title,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 shrink-0 transition-colors"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Download Form
-                </button>
-              )}
-            </div>
-          )}
-
-          {submitError && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900 flex items-start gap-2.5">
-              <AlertCircle className="h-5 w-5 text-rose-600 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold text-sm">Please Check Form Entries</div>
-                <div className="mt-0.5 text-rose-800">{submitError}</div>
-              </div>
-            </div>
-          )}
 
           {/* On-Behalf Target Selector */}
           {filingMode === 'ON_BEHALF' && (
@@ -920,15 +941,17 @@ export const LeaveFilingPage: React.FC = () => {
                   </select>
                 </div>
               ) : (
-                <div className="space-y-1.5">
+                <div className="relative space-y-1.5">
                   <label className={labelClass} htmlFor="walkInNameInput">
                     Walk-in Full Name *
                   </label>
+                  <FieldErrorPopover id="walkInName-error" show={shouldShowError('walkInName')} message={fieldErrors.walkInName} />
                   <input
                     id="walkInNameInput"
                     type="text"
-                    required
                     value={walkInName}
+                    aria-invalid={shouldShowError('walkInName')}
+                    aria-describedby={shouldShowError('walkInName') ? 'walkInName-error' : undefined}
                     onBlur={() => markTouched('walkInName')}
                     onChange={(e) => setWalkInName(e.target.value)}
                     placeholder="e.g. Juan M. Dela Cruz"
@@ -936,9 +959,6 @@ export const LeaveFilingPage: React.FC = () => {
                       shouldShowError('walkInName') ? 'border-rose-400 bg-rose-50/40' : ''
                     }`}
                   />
-                  {shouldShowError('walkInName') && (
-                    <p className="text-2xs font-semibold text-rose-600">{fieldErrors.walkInName}</p>
-                  )}
                 </div>
               )}
             </section>
@@ -996,15 +1016,17 @@ export const LeaveFilingPage: React.FC = () => {
               </div>
 
               {/* 4. Position */}
-              <div className="space-y-1.5">
+              <div className="relative space-y-1.5">
                 <label className={labelClass} htmlFor="positionAtFilingInput">
                   4. Position *
                 </label>
+                <FieldErrorPopover id="position-error" show={shouldShowError('positionAtFiling')} message={fieldErrors.positionAtFiling} />
                 <input
                   id="positionAtFilingInput"
                   type="text"
-                  required
                   value={positionAtFiling}
+                  aria-invalid={shouldShowError('positionAtFiling')}
+                  aria-describedby={shouldShowError('positionAtFiling') ? 'position-error' : undefined}
                   onBlur={() => markTouched('positionAtFiling')}
                   onChange={(e) => setPositionOverride(e.target.value)}
                   placeholder="e.g. Nurse II, Midwife III"
@@ -1012,11 +1034,6 @@ export const LeaveFilingPage: React.FC = () => {
                     shouldShowError('positionAtFiling') ? 'border-rose-400 bg-rose-50/40' : ''
                   }`}
                 />
-                {shouldShowError('positionAtFiling') && (
-                  <p className="text-2xs font-semibold text-rose-600">
-                    {fieldErrors.positionAtFiling}
-                  </p>
-                )}
               </div>
 
               {/* 5. Salary (Optional / Hidden if not needed by MHO) */}
@@ -1115,15 +1132,17 @@ export const LeaveFilingPage: React.FC = () => {
                 )}
 
                 {leaveType === 'OTHER' && (
-                  <div className="space-y-1.5 pt-1">
+                  <div className="relative space-y-1.5 pt-1">
                     <label className={labelClass} htmlFor="otherLeaveTypeInput">
                       Specific Leave Category *
                     </label>
+                    <FieldErrorPopover id="otherLeaveType-error" show={shouldShowError('otherLeaveType')} message={fieldErrors.otherLeaveType} />
                     <input
                       id="otherLeaveTypeInput"
                       type="text"
-                      required
                       value={otherLeaveType}
+                      aria-invalid={shouldShowError('otherLeaveType')}
+                      aria-describedby={shouldShowError('otherLeaveType') ? 'otherLeaveType-error' : undefined}
                       onBlur={() => markTouched('otherLeaveType')}
                       onChange={(e) => setOtherLeaveType(e.target.value)}
                       placeholder="e.g. Special Leave Benefit..."
@@ -1131,11 +1150,6 @@ export const LeaveFilingPage: React.FC = () => {
                         shouldShowError('otherLeaveType') ? 'border-rose-400 bg-rose-50/40' : ''
                       }`}
                     />
-                    {shouldShowError('otherLeaveType') && (
-                      <p className="text-2xs font-semibold text-rose-600">
-                        {fieldErrors.otherLeaveType}
-                      </p>
-                    )}
                   </div>
                 )}
               </div>
@@ -1177,15 +1191,17 @@ export const LeaveFilingPage: React.FC = () => {
                           </label>
                         </div>
                       </div>
-                      <div className="space-y-1.5">
+                      <div className="relative space-y-1.5">
                         <label className={labelClass} htmlFor="detailSpecifyLocation">
                           Specify Location / Destination *
                         </label>
+                        <FieldErrorPopover id="detailSpecifyLoc-error" show={shouldShowError('detailSpecify')} message={fieldErrors.detailSpecify} />
                         <input
                           id="detailSpecifyLocation"
                           type="text"
-                          required
                           value={detailSpecify}
+                          aria-invalid={shouldShowError('detailSpecify')}
+                          aria-describedby={shouldShowError('detailSpecify') ? 'detailSpecifyLoc-error' : undefined}
                           onBlur={() => markTouched('detailSpecify')}
                           onChange={(e) => setDetailSpecify(e.target.value)}
                           placeholder={
@@ -1197,11 +1213,6 @@ export const LeaveFilingPage: React.FC = () => {
                             shouldShowError('detailSpecify') ? 'border-rose-400 bg-rose-50/40' : ''
                           }`}
                         />
-                        {shouldShowError('detailSpecify') && (
-                          <p className="text-2xs font-semibold text-rose-600">
-                            {fieldErrors.detailSpecify}
-                          </p>
-                        )}
                       </div>
                     </div>
                   )}
@@ -1236,15 +1247,17 @@ export const LeaveFilingPage: React.FC = () => {
                           </label>
                         </div>
                       </div>
-                      <div className="space-y-1.5">
+                      <div className="relative space-y-1.5">
                         <label className={labelClass} htmlFor="detailIllnessInput">
                           Specify Illness / Diagnosis *
                         </label>
+                        <FieldErrorPopover id="detailIllness-error" show={shouldShowError('detailIllness')} message={fieldErrors.detailIllness} />
                         <input
                           id="detailIllnessInput"
                           type="text"
-                          required
                           value={detailIllness}
+                          aria-invalid={shouldShowError('detailIllness')}
+                          aria-describedby={shouldShowError('detailIllness') ? 'detailIllness-error' : undefined}
                           onBlur={() => markTouched('detailIllness')}
                           onChange={(e) => setDetailIllness(e.target.value)}
                           placeholder="e.g. Acute Upper Respiratory Tract Infection"
@@ -1252,26 +1265,23 @@ export const LeaveFilingPage: React.FC = () => {
                             shouldShowError('detailIllness') ? 'border-rose-400 bg-rose-50/40' : ''
                           }`}
                         />
-                        {shouldShowError('detailIllness') && (
-                          <p className="text-2xs font-semibold text-rose-600">
-                            {fieldErrors.detailIllness}
-                          </p>
-                        )}
                       </div>
                     </div>
                   )}
 
                   {/* SLBW */}
                   {isSLBW && (
-                    <div className="space-y-1.5">
+                    <div className="relative space-y-1.5">
                       <label className={labelClass} htmlFor="slbwIllnessInput">
                         Illness / Gynecological Disorder *
                       </label>
+                      <FieldErrorPopover id="slbwIllness-error" show={shouldShowError('detailIllness')} message={fieldErrors.detailIllness} />
                       <input
                         id="slbwIllnessInput"
                         type="text"
-                        required
                         value={detailIllness}
+                        aria-invalid={shouldShowError('detailIllness')}
+                        aria-describedby={shouldShowError('detailIllness') ? 'slbwIllness-error' : undefined}
                         onBlur={() => markTouched('detailIllness')}
                         onChange={(e) => setDetailIllness(e.target.value)}
                         placeholder="Specify gynecological disorder / surgical procedure..."
@@ -1279,11 +1289,6 @@ export const LeaveFilingPage: React.FC = () => {
                           shouldShowError('detailIllness') ? 'border-rose-400 bg-rose-50/40' : ''
                         }`}
                       />
-                      {shouldShowError('detailIllness') && (
-                        <p className="text-2xs font-semibold text-rose-600">
-                          {fieldErrors.detailIllness}
-                        </p>
-                      )}
                     </div>
                   )}
 
@@ -1311,15 +1316,17 @@ export const LeaveFilingPage: React.FC = () => {
 
                   {/* OTHER */}
                   {isOther && (
-                    <div className="space-y-1.5">
+                    <div className="relative space-y-1.5">
                       <label className={labelClass} htmlFor="otherSpecifyInput">
                         Specific Details / Justification *
                       </label>
+                      <FieldErrorPopover id="otherSpecify-error" show={shouldShowError('detailSpecify')} message={fieldErrors.detailSpecify} />
                       <input
                         id="otherSpecifyInput"
                         type="text"
-                        required
                         value={detailSpecify}
+                        aria-invalid={shouldShowError('detailSpecify')}
+                        aria-describedby={shouldShowError('detailSpecify') ? 'otherSpecify-error' : undefined}
                         onBlur={() => markTouched('detailSpecify')}
                         onChange={(e) => setDetailSpecify(e.target.value)}
                         placeholder="Provide required details..."
@@ -1327,11 +1334,6 @@ export const LeaveFilingPage: React.FC = () => {
                           shouldShowError('detailSpecify') ? 'border-rose-400 bg-rose-50/40' : ''
                         }`}
                       />
-                      {shouldShowError('detailSpecify') && (
-                        <p className="text-2xs font-semibold text-rose-600">
-                          {fieldErrors.detailSpecify}
-                        </p>
-                      )}
                     </div>
                   )}
 
@@ -1377,16 +1379,21 @@ export const LeaveFilingPage: React.FC = () => {
                     6.C Number of Working Days Applied For &amp; Inclusive Dates
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                    <div className="space-y-1.5">
+                    <div className="relative space-y-1.5">
                       <label className={labelClass} htmlFor="startDateInput">
                         Start Date *
                       </label>
+                      <FieldErrorPopover
+                        id="startDate-error"
+                        show={(shouldShowError('startDate') || isTooEarlyForAdvanceNotice) && Boolean(fieldErrors.startDate)}
+                        message={fieldErrors.startDate}
+                      />
                       <input
                         id="startDateInput"
                         type="date"
-                        required
                         min={selectedTypeConfig?.requires_advance_filing ? minStartDate : undefined}
                         value={startDate}
+                        aria-invalid={shouldShowError('startDate') || isTooEarlyForAdvanceNotice}
                         onBlur={() => markTouched('startDate')}
                         onChange={(e) => setStartDate(e.target.value)}
                         className={`${inputBaseClass} ${
@@ -1395,42 +1402,37 @@ export const LeaveFilingPage: React.FC = () => {
                             : ''
                         }`}
                       />
-                      {(shouldShowError('startDate') || isTooEarlyForAdvanceNotice) &&
-                        fieldErrors.startDate && (
-                          <p className="text-2xs font-semibold text-rose-600">
-                            {fieldErrors.startDate}
-                          </p>
-                        )}
                     </div>
 
-                    <div className="space-y-1.5">
+                    <div className="relative space-y-1.5">
                       <label className={labelClass} htmlFor="endDateInput">
                         End Date *
                       </label>
+                      <FieldErrorPopover id="endDate-error" show={shouldShowError('endDate')} message={fieldErrors.endDate} />
                       <input
                         id="endDateInput"
                         type="date"
-                        required
                         min={
                           startDate ||
                           (selectedTypeConfig?.requires_advance_filing ? minStartDate : undefined)
                         }
                         value={endDate}
+                        aria-invalid={shouldShowError('endDate')}
                         onBlur={() => markTouched('endDate')}
                         onChange={(e) => setEndDate(e.target.value)}
                         className={`${inputBaseClass} ${
                           shouldShowError('endDate') ? 'border-rose-400 bg-rose-50/40' : ''
                         }`}
                       />
-                      {shouldShowError('endDate') && (
-                        <p className="text-2xs font-semibold text-rose-600">
-                          {fieldErrors.endDate}
-                        </p>
-                      )}
                     </div>
 
-                    <div className="space-y-1.5">
+                    <div className="relative space-y-1.5">
                       <span className={labelClass}>Working Days</span>
+                      <FieldErrorPopover
+                        id="workingDays-error"
+                        show={shouldShowError('workingDays') || Boolean(fieldErrors.balance)}
+                        message={fieldErrors.balance || fieldErrors.workingDays}
+                      />
                       <div className="h-10 px-3 rounded-lg border border-slate-300 bg-slate-50 flex items-center justify-between shadow-2xs">
                         <span className="flex items-center gap-1.5 text-slate-600 text-2xs font-medium">
                           <Clock className="h-3.5 w-3.5 text-teal-700 shrink-0" />
@@ -1444,16 +1446,6 @@ export const LeaveFilingPage: React.FC = () => {
                           {totalDays} day(s)
                         </span>
                       </div>
-                      {shouldShowError('workingDays') && (
-                        <p className="text-2xs font-semibold text-rose-600">
-                          {fieldErrors.workingDays}
-                        </p>
-                      )}
-                      {fieldErrors.balance && (
-                        <p className="text-2xs font-semibold text-rose-600">
-                          {fieldErrors.balance}
-                        </p>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -1742,6 +1734,28 @@ export const LeaveFilingPage: React.FC = () => {
           </div>
         </form>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(discardOfflineTarget)}
+        title={MESSAGES.leaveFiling.discardOfflineConfirmTitle}
+        message={
+          discardOfflineTarget
+            ? MESSAGES.leaveFiling.discardOfflineConfirmBody(
+                discardOfflineTarget.summary.employeeName,
+                discardOfflineTarget.summary.leaveType
+              )
+            : ''
+        }
+        confirmLabel="Discard Queued Leave"
+        variant="danger"
+        onConfirm={() => {
+          if (!discardOfflineTarget) return
+          setOfflineQueue(removeOfflineLeaveItem(discardOfflineTarget.localId))
+          setDiscardOfflineTarget(null)
+          showToast({ type: 'info', message: MESSAGES.leaveFiling.offlineDiscarded })
+        }}
+        onCancel={() => setDiscardOfflineTarget(null)}
+      />
     </div>
   )
 }
