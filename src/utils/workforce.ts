@@ -91,11 +91,13 @@ export function isActiveEmployed(profile: Pick<Profile, 'is_active' | 'separatio
   return Boolean(profile.is_active) && sep === 'Active'
 }
 
+export const LICENSE_WARNING_WINDOW_DAYS = 30
+
 /** Evaluate professional license expiration against todayIso (YYYY-MM-DD). */
 export function getLicenseStatus(
   expiryDate: string | null | undefined,
   todayIso: string,
-  warningWindowDays = 30
+  warningWindowDays = LICENSE_WARNING_WINDOW_DAYS
 ): LicenseCheckResult {
   if (!expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
     return {
