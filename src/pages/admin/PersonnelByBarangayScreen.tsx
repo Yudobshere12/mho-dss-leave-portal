@@ -13,6 +13,10 @@ import {
   Loader2,
   CheckCircle2,
   XCircle,
+  Building2,
+  Eye,
+  EyeOff,
+  ShieldAlert,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useDevRole } from '../../context/DevRoleContext'
@@ -22,6 +26,15 @@ import {
   EMPLOYMENT_STATUS_OPTIONS,
   type BarangayRecord,
 } from '../../lib/barangays'
+import {
+  computeFacilityVacancies,
+  getLicenseStatus,
+  isActiveEmployed,
+  isPlantillaStatus,
+  STAFF_CADRE_OPTIONS,
+  type FacilityVacancySummary,
+} from '../../utils/workforce'
+import { maskContactNumber, maskEmail } from '../../utils/privacy'
 import { PageHeader } from '../../components/PageHeader'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
@@ -45,11 +58,13 @@ interface BarangayGroup {
   barangay: BarangayRecord | null
   title: string
   municipality: string
+  unitType: 'Main MHO' | 'BHU'
   employees: Profile[]
   totalPersonnel: number
   onLeaveTodayCount: number
   upcomingNext30Count: number
   hasCoverageGap: boolean
+  vacancySummary: FacilityVacancySummary
 }
 
 export const PersonnelByBarangayScreen: React.FC = () => {
@@ -74,9 +89,10 @@ export const PersonnelByBarangayScreen: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
-  // Filters
+  // Filters & Privacy Toggle
   const [barangayFilter, setBarangayFilter] = useState<string>('ALL')
   const [searchTerm, setSearchTerm] = useState<string>('')
+  const [revealSensitive, setRevealSensitive] = useState<boolean>(false)
 
   // Assignment Modal State
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -86,6 +102,16 @@ export const PersonnelByBarangayScreen: React.FC = () => {
   const [formEmploymentStatus, setFormEmploymentStatus] = useState<string>('Permanent')
   const [formContactNumber, setFormContactNumber] = useState<string>('')
   const [isSaving, setIsSaving] = useState<boolean>(false)
+
+  // BHU / Facility Scaling & Quota Modal State
+  const [isFacilityModalOpen, setIsFacilityModalOpen] = useState(false)
+  const [facId, setFacId] = useState<string | null>(null)
+  const [facName, setFacName] = useState('')
+  const [facMunicipality, setFacMunicipality] = useState('Manolo Fortich')
+  const [facUnitType, setFacUnitType] = useState<'Main MHO' | 'BHU'>('BHU')
+  const [facAuthorizedSlots, setFacAuthorizedSlots] = useState<number>(2)
+  const [facMinDutyStaff, setFacMinDutyStaff] = useState<number>(1)
+  const [isSavingFacility, setIsSavingFacility] = useState(false)
 
   const fetchData = useCallback(async () => {
     setIsLoading(true)
@@ -165,31 +191,39 @@ export const PersonnelByBarangayScreen: React.FC = () => {
       allInGroup: Profile[]
     ): BarangayGroup => {
       const filteredEmployees = allInGroup.filter(matchesSearch)
-      const activeTotal = allInGroup.filter((e) => e.is_active).length
+      const activeEmployees = allInGroup.filter((e) => isActiveEmployed(e))
+      const activeTotal = activeEmployees.length
       let onLeaveTodayCount = 0
       let upcomingNext30Count = 0
+      const onLeaveIds = new Set<string>()
 
-      for (const emp of allInGroup) {
+      for (const emp of activeEmployees) {
         if (leaveLookup.onLeaveTodayMap.has(emp.id)) {
           onLeaveTodayCount++
+          onLeaveIds.add(emp.id)
         }
         upcomingNext30Count += leaveLookup.upcomingCountMap.get(emp.id) ?? 0
       }
 
       const activeAvailable = Math.max(0, activeTotal - onLeaveTodayCount)
+      const minRequired = barangay?.min_duty_staff ?? 1
       const hasCoverageGap =
-        allInGroup.length > 0 && (activeAvailable === 0 || (onLeaveTodayCount > 0 && activeAvailable < 1))
+        activeTotal > 0 &&
+        (activeAvailable === 0 || (onLeaveTodayCount > 0 && activeAvailable < minRequired))
+      const vacancySummary = computeFacilityVacancies(barangay, allInGroup, onLeaveIds)
 
       return {
         key,
         barangay,
         title,
         municipality,
+        unitType: barangay?.unit_type ?? 'BHU',
         employees: filteredEmployees,
-        totalPersonnel: allInGroup.length,
+        totalPersonnel: activeTotal,
         onLeaveTodayCount,
         upcomingNext30Count,
         hasCoverageGap,
+        vacancySummary,
       }
     }
 
@@ -225,23 +259,42 @@ export const PersonnelByBarangayScreen: React.FC = () => {
   }, [barangays, profiles, barangayFilter, searchTerm, leaveLookup])
 
   const overallTotals = useMemo(() => {
-    const assignedCount = profiles.filter((p) => Boolean(p.barangay_id)).length
-    const onLeaveCount = profiles.filter((p) => leaveLookup.onLeaveTodayMap.has(p.id)).length
-    const upcomingCount = profiles.reduce(
+    const activeProfiles = profiles.filter((p) => isActiveEmployed(p))
+    const assignedCount = activeProfiles.filter((p) => Boolean(p.barangay_id)).length
+    const onLeaveCount = activeProfiles.filter((p) => leaveLookup.onLeaveTodayMap.has(p.id)).length
+    const upcomingCount = activeProfiles.reduce(
       (sum, p) => sum + (leaveLookup.upcomingCountMap.get(p.id) ?? 0),
       0
     )
     const barangaysWithStaff = new Set(
-      profiles.map((p) => p.barangay_id).filter((id): id is string => Boolean(id))
+      activeProfiles.map((p) => p.barangay_id).filter((id): id is string => Boolean(id))
     ).size
+    const totalAuthorizedSlots = barangays.reduce(
+      (sum, b) => sum + Math.max(0, b.authorized_slots ?? 0),
+      0
+    )
+    const totalVacancies = groupedBarangays.reduce(
+      (sum, g) => sum + g.vacancySummary.vacantCount,
+      0
+    )
+    const mixImbalanceCount = groupedBarangays.filter(
+      (g) => g.vacancySummary.imbalances.length > 0
+    ).length
+    const expiredLicenseCount = activeProfiles.filter(
+      (p) => getLicenseStatus(p.license_expiry_date, todayIso).status === 'expired'
+    ).length
     return {
-      totalEmployees: profiles.length,
+      totalEmployees: activeProfiles.length,
       assignedCount,
       onLeaveCount,
       upcomingCount,
       barangaysWithStaff,
+      totalAuthorizedSlots,
+      totalVacancies,
+      mixImbalanceCount,
+      expiredLicenseCount,
     }
-  }, [profiles, leaveLookup])
+  }, [profiles, leaveLookup, barangays, groupedBarangays, todayIso])
 
   const openAssignModal = (employee?: Profile) => {
     const target = employee || profiles[0]
@@ -268,6 +321,18 @@ export const PersonnelByBarangayScreen: React.FC = () => {
   const handleSaveAssignment = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editingEmployeeId) return
+
+    const targetProfile = profiles.find((p) => p.id === editingEmployeeId)
+    if (targetProfile && formBarangayId) {
+      const lic = getLicenseStatus(targetProfile.license_expiry_date, todayIso)
+      if (lic.restrictDeployment) {
+        setFeedback({
+          type: 'error',
+          message: `Deployment restricted: ${targetProfile.full_name} has an expired professional license (${targetProfile.license_expiry_date}). Renew license in User Management before deploying to a BHU.`,
+        })
+        return
+      }
+    }
 
     setIsSaving(true)
     setFeedback(null)
@@ -319,6 +384,45 @@ export const PersonnelByBarangayScreen: React.FC = () => {
     }
   }
 
+  const openFacilityModal = (b?: BarangayRecord | null) => {
+    setFacId(b?.id ?? null)
+    setFacName(b?.name ?? '')
+    setFacMunicipality(b?.municipality ?? 'Manolo Fortich')
+    setFacUnitType(b?.unit_type ?? 'BHU')
+    setFacAuthorizedSlots(b?.authorized_slots ?? 2)
+    setFacMinDutyStaff(b?.min_duty_staff ?? 1)
+    setIsFacilityModalOpen(true)
+  }
+
+  const handleSaveFacility = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setIsSavingFacility(true)
+    setFeedback(null)
+    try {
+      const { error } = await supabase.rpc('upsert_facility_bhu', {
+        p_id: facId,
+        p_name: facName.trim() || null,
+        p_municipality: facMunicipality.trim() || 'Manolo Fortich',
+        p_unit_type: facUnitType,
+        p_facility_name: facName.trim() ? `${facName.trim()} (${facUnitType})` : null,
+        p_authorized_slots: facAuthorizedSlots,
+        p_min_duty_staff: facMinDutyStaff,
+      })
+      if (error) throw new Error(error.message)
+      await refreshBarangays()
+      await fetchData()
+      setIsFacilityModalOpen(false)
+      setFeedback({ type: 'success', message: 'BHU / Facility staffing configuration saved.' })
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: `Failed to save BHU configuration: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    } finally {
+      setIsSavingFacility(false)
+    }
+  }
+
   if (!isMhoAuthorized) {
     return (
       <div className="space-y-6">
@@ -344,6 +448,22 @@ export const PersonnelByBarangayScreen: React.FC = () => {
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => setRevealSensitive((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
+            >
+              {revealSensitive ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {revealSensitive ? 'Mask Contacts' : 'Reveal Contacts'}
+            </button>
+            <button
+              type="button"
+              onClick={() => openFacilityModal(null)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-teal-300 bg-teal-50 px-3.5 py-1.5 text-xs font-semibold text-teal-800 shadow-2xs hover:bg-teal-100 transition-colors"
+            >
+              <Building2 className="h-3.5 w-3.5" />
+              Add BHU / Facility
             </button>
             <button
               type="button"
@@ -386,22 +506,34 @@ export const PersonnelByBarangayScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Municipality Overview Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Municipality & Facility Staffing Dashboard Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-          <div className="text-2xs font-bold uppercase text-slate-500">Total Personnel</div>
+          <div className="text-2xs font-bold uppercase text-slate-500">Active Personnel</div>
           <div className="mt-1 text-2xl font-black text-slate-900">
             {overallTotals.totalEmployees}
           </div>
           <div className="text-3xs text-slate-500 mt-0.5">
-            {overallTotals.assignedCount} assigned across {overallTotals.barangaysWithStaff} barangay(s)
+            {overallTotals.assignedCount} deployed across {overallTotals.barangaysWithStaff} unit(s)
           </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-          <div className="text-2xs font-bold uppercase text-slate-500">Manolo Fortich Barangays</div>
+          <div className="text-2xs font-bold uppercase text-slate-500">BHU / Stations</div>
           <div className="mt-1 text-2xl font-black text-teal-800">{barangays.length}</div>
-          <div className="text-3xs text-slate-500 mt-0.5">Official catchment stations</div>
+          <div className="text-3xs text-slate-500 mt-0.5">MHO &amp; Barangay Health Units</div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+          <div className="text-2xs font-bold uppercase text-slate-500">Vacancies</div>
+          <div className="mt-1 text-2xl font-black text-indigo-700">
+            {overallTotals.totalAuthorizedSlots > 0 ? overallTotals.totalVacancies : '—'}
+          </div>
+          <div className="text-3xs text-slate-500 mt-0.5">
+            {overallTotals.totalAuthorizedSlots > 0
+              ? `Of ${overallTotals.totalAuthorizedSlots} authorized slots`
+              : 'Configure facility quotas'}
+          </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
@@ -409,15 +541,33 @@ export const PersonnelByBarangayScreen: React.FC = () => {
           <div className="mt-1 text-2xl font-black text-amber-600">
             {overallTotals.onLeaveCount}
           </div>
-          <div className="text-3xs text-slate-500 mt-0.5">Approved leave covering {todayIso}</div>
+          <div className="text-3xs text-slate-500 mt-0.5">
+            {overallTotals.upcomingCount} upcoming (30d)
+          </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-          <div className="text-2xs font-bold uppercase text-slate-500">Upcoming (Next 30 Days)</div>
-          <div className="mt-1 text-2xl font-black text-indigo-700">
-            {overallTotals.upcomingCount}
+          <div className="text-2xs font-bold uppercase text-slate-500">Staff-Mix Alerts</div>
+          <div
+            className={`mt-1 text-2xl font-black ${
+              overallTotals.mixImbalanceCount > 0 ? 'text-amber-600' : 'text-emerald-600'
+            }`}
+          >
+            {overallTotals.mixImbalanceCount}
           </div>
-          <div className="text-3xs text-slate-500 mt-0.5">Scheduled approved leaves</div>
+          <div className="text-3xs text-slate-500 mt-0.5">Facilities with cadre imbalance</div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+          <div className="text-2xs font-bold uppercase text-slate-500">Expired Licenses</div>
+          <div
+            className={`mt-1 text-2xl font-black ${
+              overallTotals.expiredLicenseCount > 0 ? 'text-rose-600' : 'text-emerald-600'
+            }`}
+          >
+            {overallTotals.expiredLicenseCount}
+          </div>
+          <div className="text-3xs text-slate-500 mt-0.5">Deployment restricted</div>
         </div>
       </div>
 
@@ -489,10 +639,27 @@ export const PersonnelByBarangayScreen: React.FC = () => {
 
                 {/* Summary Pills */}
                 <div className="flex flex-wrap items-center gap-2 text-2xs font-semibold">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-3xs font-bold text-slate-700">
+                    {group.unitType}
+                  </span>
                   <span className="inline-flex items-center gap-1 rounded-full bg-white border border-slate-200 px-2.5 py-1 text-slate-700">
                     <Users className="h-3 w-3 text-teal-700" />
-                    Total: <strong>{group.totalPersonnel}</strong>
+                    Filled: <strong>{group.vacancySummary.filledCount}</strong>
+                    {group.vacancySummary.authorizedSlots > 0 && (
+                      <span>/ {group.vacancySummary.authorizedSlots}</span>
+                    )}
                   </span>
+                  {group.vacancySummary.authorizedSlots > 0 && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 ${
+                        group.vacancySummary.vacantCount > 0
+                          ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      }`}
+                    >
+                      Vacancies: <strong>{group.vacancySummary.vacantCount}</strong>
+                    </span>
+                  )}
                   <span
                     className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 ${
                       group.onLeaveTodayCount > 0
@@ -506,8 +673,51 @@ export const PersonnelByBarangayScreen: React.FC = () => {
                     <CalendarClock className="h-3 w-3" />
                     Next 30d: <strong>{group.upcomingNext30Count}</strong>
                   </span>
+                  {group.barangay && (
+                    <button
+                      type="button"
+                      onClick={() => openFacilityModal(group.barangay)}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-3xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      Quota
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {/* Role Distribution & Staff-Mix Imbalance Strip */}
+              {(group.vacancySummary.filledCount > 0 || group.vacancySummary.imbalances.length > 0) && (
+                <div className="px-4 py-2 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-3xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-slate-500 uppercase mr-1">Cadre Mix:</span>
+                    {STAFF_CADRE_OPTIONS.map((cadre) => {
+                      const count = group.vacancySummary.cadreCounts[cadre]
+                      if (count === 0) return null
+                      return (
+                        <span
+                          key={cadre}
+                          className="rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 font-semibold text-slate-700"
+                        >
+                          {cadre}: {count}
+                        </span>
+                      )
+                    })}
+                  </div>
+                  {group.vacancySummary.imbalances.map((alert, idx) => (
+                    <span
+                      key={idx}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold border ${
+                        alert.severity === 'critical'
+                          ? 'bg-rose-50 text-rose-800 border-rose-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      <ShieldAlert className="h-3 w-3" />
+                      {alert.message}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {group.employees.length === 0 ? (
                 <div className="px-4 py-4 text-xs text-slate-400 italic">
@@ -530,25 +740,51 @@ export const PersonnelByBarangayScreen: React.FC = () => {
                       {group.employees.map((emp) => {
                         const activeLeave = leaveLookup.onLeaveTodayMap.get(emp.id)
                         const upcomingCount = leaveLookup.upcomingCountMap.get(emp.id) ?? 0
+                        const lic = getLicenseStatus(emp.license_expiry_date, todayIso)
+                        const plantilla = isPlantillaStatus(emp.employment_status)
+                        const separated = emp.separation_status && emp.separation_status !== 'Active'
                         return (
                           <tr key={emp.id} className="hover:bg-slate-50/60">
                             <td className="px-4 py-2.5">
                               <div className="font-semibold text-slate-900">{emp.full_name}</div>
-                              <div className="text-3xs text-slate-400">{emp.email}</div>
+                              <div className="text-3xs text-slate-400">
+                                {revealSensitive ? emp.email : maskEmail(emp.email)}
+                              </div>
                             </td>
                             <td className="px-4 py-2.5 text-slate-700">
-                              {emp.position || '—'}
+                              <div>{emp.position || '—'}</div>
+                              {lic.status !== 'not_applicable' && (
+                                <span
+                                  className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-3xs font-semibold ${
+                                    lic.status === 'expired'
+                                      ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                      : lic.status === 'expiring_soon'
+                                      ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                      : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                  }`}
+                                >
+                                  {lic.label}
+                                </span>
+                              )}
                             </td>
                             <td className="px-4 py-2.5">
-                              <span className="inline-block rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 text-3xs font-semibold text-slate-700">
-                                {emp.employment_status || 'Permanent'}
+                              <span
+                                className={`inline-block rounded-md border px-2 py-0.5 text-3xs font-semibold ${
+                                  plantilla
+                                    ? 'bg-teal-50 border-teal-200 text-teal-800'
+                                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                                }`}
+                              >
+                                {plantilla ? `Plantilla • ${emp.employment_status || 'Permanent'}` : emp.employment_status}
                               </span>
                             </td>
                             <td className="px-4 py-2.5 font-mono text-2xs text-slate-600">
                               {emp.contact_number ? (
                                 <span className="inline-flex items-center gap-1">
                                   <Phone className="h-3 w-3 text-slate-400" />
-                                  {emp.contact_number}
+                                  {revealSensitive
+                                    ? emp.contact_number
+                                    : maskContactNumber(emp.contact_number)}
                                 </span>
                               ) : (
                                 <span className="text-slate-400">—</span>
@@ -556,7 +792,11 @@ export const PersonnelByBarangayScreen: React.FC = () => {
                             </td>
                             <td className="px-4 py-2.5">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {activeLeave ? (
+                                {separated ? (
+                                  <span className="inline-flex items-center rounded-full bg-rose-50 text-rose-800 border border-rose-200 px-2.5 py-0.5 text-3xs font-bold">
+                                    {emp.separation_status}
+                                  </span>
+                                ) : activeLeave ? (
                                   <span
                                     title={`Approved leave: ${activeLeave.start_date} to ${activeLeave.end_date}`}
                                     className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-0.5 text-3xs font-bold"
@@ -724,6 +964,107 @@ export const PersonnelByBarangayScreen: React.FC = () => {
                 >
                   {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   Save Assignment
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* BHU / Facility Quota & Multi-BHU Scaling Modal */}
+      {isFacilityModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-modal space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-5 w-5 text-teal-700" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  {facId ? 'Configure Facility / BHU Quotas' : 'Add Barangay Health Unit (BHU)'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFacilityModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveFacility} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Barangay / Unit Name *</label>
+                <input
+                  type="text"
+                  required
+                  disabled={Boolean(facId)}
+                  value={facName}
+                  onChange={(e) => setFacName(e.target.value)}
+                  placeholder="e.g. Poblacion BHU II"
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs disabled:bg-slate-100"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Municipality / LGU</label>
+                  <input
+                    type="text"
+                    disabled={Boolean(facId)}
+                    value={facMunicipality}
+                    onChange={(e) => setFacMunicipality(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Unit Type</label>
+                  <select
+                    value={facUnitType}
+                    onChange={(e) => setFacUnitType(e.target.value as 'Main MHO' | 'BHU')}
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                  >
+                    <option value="BHU">BHU (Barangay Health Unit)</option>
+                    <option value="Main MHO">Main MHO</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Authorized Plantilla Slots</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={200}
+                    value={facAuthorizedSlots}
+                    onChange={(e) => setFacAuthorizedSlots(parseInt(e.target.value, 10) || 0)}
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Min Duty Staff</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={facMinDutyStaff}
+                    onChange={(e) => setFacMinDutyStaff(parseInt(e.target.value, 10) || 1)}
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsFacilityModalOpen(false)}
+                  className="rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingFacility}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-teal-700 px-5 py-1.5 text-xs font-semibold text-white shadow-soft hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {isSavingFacility && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Save Facility
                 </button>
               </div>
             </form>

@@ -194,6 +194,7 @@ export const ApprovalQueueScreen: React.FC = () => {
           p_approved_days_without_pay: payload.approved_days_without_pay,
           p_approved_others: payload.approved_others,
           p_remarks: payload.remarks,
+          p_critical_override: Boolean(payload.critical_override),
         })
         if (error) throw new Error(error.message)
 

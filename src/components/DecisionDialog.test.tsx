@@ -80,6 +80,44 @@ describe('DecisionDialog component', () => {
       approved_days_without_pay: 0,
       approved_others: null,
       remarks: null,
+      critical_override: false,
+    })
+  })
+
+  it('requires justification when critical understaffing override is checked', async () => {
+    const onConfirmMock = vi.fn().mockResolvedValue(undefined)
+    render(
+      <DecisionDialog
+        application={{
+          ...mockApplication,
+          dss_recommendation:
+            'NEEDS_REVIEW (Critical Understaffing Warning: Approving this leave reduces duty staff to 1.)',
+        }}
+        action="APPROVE"
+        isOpen={true}
+        isProcessing={false}
+        onClose={vi.fn()}
+        onConfirm={onConfirmMock}
+      />
+    )
+
+    const overrideCheckbox = screen.getByLabelText(/Confirm Critical Understaffing Override/i)
+    fireEvent.click(overrideCheckbox)
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Approval/i }))
+    expect(onConfirmMock).not.toHaveBeenCalled()
+    expect(screen.getByText(/requires a written justification/i)).toBeInTheDocument()
+
+    const remarksInput = screen.getByPlaceholderText(/Duty staffing schedule verified/i)
+    fireEvent.change(remarksInput, { target: { value: 'Reliever midwife assigned from Poblacion.' } })
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Approval/i }))
+
+    expect(onConfirmMock).toHaveBeenCalledWith(42, {
+      approved_days_with_pay: 3,
+      approved_days_without_pay: 0,
+      approved_others: null,
+      remarks: 'Reliever midwife assigned from Poblacion.',
+      critical_override: true,
     })
   })
 

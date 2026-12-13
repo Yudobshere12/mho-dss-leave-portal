@@ -15,11 +15,11 @@ import { useDevRole } from '../../context/DevRoleContext'
 import { supabase } from '../../lib/supabase'
 import { exportToCsv } from '../../utils/csv'
 import { PageHeader } from '../../components/PageHeader'
-import { LoadingState } from '../../components/LoadingState'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
 import { AuditLogsSkeleton } from './AuditLogsSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
+import { normalizeLeaveStatus } from '../../lib/leaveStatus'
 import type { Tables } from '../../types/database.types'
 
 type AuditLog = Tables<'audit_logs'>
@@ -60,9 +60,13 @@ export const AuditLogsScreen: React.FC = () => {
     try {
       const { data: apps } = await supabase.from('leave_applications').select('status')
       if (apps) {
-        setTotalApproved(apps.filter((a) => a.status === 'APPROVED').length)
-        setTotalPending(apps.filter((a) => a.status === 'PENDING').length)
-        setTotalRejected(apps.filter((a) => a.status === 'REJECTED').length)
+        setTotalApproved(apps.filter((a) => normalizeLeaveStatus(a.status) === 'APPROVED').length)
+        setTotalPending(
+          apps.filter((a) =>
+            ['SUBMITTED', 'RECOMMENDED', 'NOT_RECOMMENDED'].includes(normalizeLeaveStatus(a.status))
+          ).length
+        )
+        setTotalRejected(apps.filter((a) => normalizeLeaveStatus(a.status) === 'DISAPPROVED').length)
       }
 
       const { data: logsData, error } = await supabase
@@ -77,10 +81,11 @@ export const AuditLogsScreen: React.FC = () => {
       if (logsData) {
         const profileMap = new Map(availableProfiles.map((p) => [p.id, p]))
         const enriched: EnrichedAuditLog[] = logsData.map((l) => {
-          const p = l.user_id ? profileMap.get(l.user_id) : null
+          const actorUuid = l.actor_id || l.user_id
+          const p = actorUuid ? profileMap.get(actorUuid) : null
           return {
             ...l,
-            user_full_name: p ? p.full_name : 'Unassigned / System',
+            user_full_name: p ? p.full_name : actorUuid ? actorUuid.slice(0, 8) : 'System / Migration',
             user_role: p ? p.role : 'SYSTEM',
           }
         })
@@ -165,8 +170,12 @@ export const AuditLogsScreen: React.FC = () => {
 
   const getActionBadgeColor = (action: string) => {
     if (action.includes('APPROVED')) return 'bg-emerald-50 text-emerald-800 border-emerald-200'
-    if (action.includes('REJECTED')) return 'bg-red-50 text-red-800 border-red-200'
-    if (action.includes('PENDING') || action.includes('SUBMIT')) return 'bg-amber-50 text-amber-800 border-amber-200'
+    if (action.includes('DISAPPROVED') || action.includes('REJECTED') || action.includes('DELETE'))
+      return 'bg-red-50 text-red-800 border-red-200'
+    if (action.includes('OVERRIDE') || action.includes('PRIVACY') || action.includes('EXPORT'))
+      return 'bg-indigo-50 text-indigo-800 border-indigo-200'
+    if (action.includes('PENDING') || action.includes('SUBMIT'))
+      return 'bg-amber-50 text-amber-800 border-amber-200'
     return 'bg-teal-50 text-teal-800 border-teal-200'
   }
 
@@ -367,8 +376,16 @@ export const AuditLogsScreen: React.FC = () => {
                           {log.action_type}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 max-w-md text-slate-800 text-xs">
-                        {log.description}
+                      <td className="px-4 py-2.5 max-w-md text-slate-800 text-xs space-y-1">
+                        <div>{log.description}</div>
+                        {(log.table_name || (log.changed_fields && log.changed_fields.length > 0)) && (
+                          <div className="text-3xs text-slate-500 font-mono">
+                            {log.table_name && <span>[{log.operation || 'CHANGE'} {log.table_name}] </span>}
+                            {log.changed_fields && log.changed_fields.length > 0 && (
+                              <span>Fields: {log.changed_fields.join(', ')}</span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 font-mono text-2xs text-slate-400 whitespace-nowrap">
                         {log.ip_address || '—'}

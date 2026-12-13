@@ -18,6 +18,7 @@ export interface ApprovalPayload {
   approved_days_without_pay: number
   approved_others: string | null
   remarks: string | null
+  critical_override?: boolean
 }
 
 export interface RejectionPayload {
@@ -59,6 +60,7 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
   const [disapprovalReason, setDisapprovalReason] = useState<string>('')
   const [recDecision, setRecDecision] = useState<'for_approval' | 'for_disapproval'>('for_approval')
   const [recReason, setRecReason] = useState<string>('')
+  const [criticalOverride, setCriticalOverride] = useState<boolean>(false)
   const [validationError, setValidationError] = useState<string | null>(null)
 
   // Initialize form fields when opening dialog
@@ -72,6 +74,7 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
       setDisapprovalReason('')
       setRecDecision('for_approval')
       setRecReason('')
+      setCriticalOverride(false)
       setValidationError(null)
     }
   }, [application, action])
@@ -87,6 +90,13 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
       requestedDays: workingDays,
     })
   }, [application, workingDays])
+
+  const hasCriticalStaffWarning = Boolean(
+    application?.dss_recommendation &&
+      /critical understaffing|coverage warning|staff-mix imbalance/i.test(
+        application.dss_recommendation
+      )
+  )
 
   if (!isOpen || !application || !action) return null
 
@@ -118,11 +128,17 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
         return
       }
 
+      if (hasCriticalStaffWarning && criticalOverride && !remarks.trim()) {
+        setValidationError('Critical understaffing override requires a written justification in remarks.')
+        return
+      }
+
       await onConfirm(application.id, {
         approved_days_with_pay: Number(daysWithPay),
         approved_days_without_pay: Number(daysWithoutPay),
         approved_others: approvedOthers.trim() || null,
         remarks: remarks.trim() || null,
+        critical_override: criticalOverride,
       })
     } else {
       if (!disapprovalReason.trim()) {
@@ -313,7 +329,7 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
 
               <div>
                 <label className="block text-2xs font-bold text-slate-700 mb-1">
-                  Administrative Remarks (Optional)
+                  Administrative Remarks {hasCriticalStaffWarning && criticalOverride ? '*' : '(Optional)'}
                 </label>
                 <textarea
                   rows={2}
@@ -323,6 +339,26 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
                 />
               </div>
+
+              {hasCriticalStaffWarning && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-1.5">
+                  <div className="text-2xs font-bold text-amber-900">
+                    Peak-Period / Critical Staffing Guard Active
+                  </div>
+                  <p className="text-3xs text-amber-800">
+                    DSS flagged critical understaffing or staff-mix imbalance. Discretionary leave approvals require either disapproval or an explicit override justification.
+                  </p>
+                  <label className="flex items-center gap-2 text-2xs font-semibold text-amber-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={criticalOverride}
+                      onChange={(e) => setCriticalOverride(e.target.checked)}
+                      className="rounded accent-amber-700"
+                    />
+                    Confirm Critical Understaffing Override (requires remarks above)
+                  </label>
+                </div>
+              )}
             </div>
           ) : (
             /* Rejection Form Fields */
