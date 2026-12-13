@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from './context/AuthContext'
 import { DevRoleProvider } from './context/DevRoleContext'
+import { ToastProvider } from './context/ToastContext'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { ApprovalGateRoute } from './components/ApprovalGateRoute'
 import { Layout } from './components/Layout'
@@ -31,9 +32,10 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <DevRoleProvider>
-          <BrowserRouter>
+      <ToastProvider>
+        <AuthProvider>
+          <DevRoleProvider>
+            <BrowserRouter>
             <Routes>
               {/* Default entry redirects to /login */}
               <Route path="/" element={<Navigate to="/login" replace />} />
@@ -157,9 +159,10 @@ export function App() {
               {/* Fallback */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-          </BrowserRouter>
-        </DevRoleProvider>
-      </AuthProvider>
+            </BrowserRouter>
+          </DevRoleProvider>
+        </AuthProvider>
+      </ToastProvider>
     </QueryClientProvider>
   )
 }

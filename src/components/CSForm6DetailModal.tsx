@@ -19,11 +19,16 @@ import { LeaveTypeBadge } from './LeaveTypeBadge'
 import { DssBadge } from './DssBadge'
 import { DssAdvisoryCard } from './DssAdvisoryCard'
 import { LeaveStatusTimeline } from './LeaveStatusTimeline'
+import { Modal } from './Modal'
+import { ConfirmDialog } from './ConfirmDialog'
 import { parseDssFromColumn } from '../lib/dssPresenter'
 import { downloadCsForm6Pdf, resolveCsForm6Signatories } from '../lib/leavePdf'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useDevRole } from '../context/DevRoleContext'
+import { useToast } from '../context/ToastContext'
+import { DEFAULT_SYSTEM_SETTINGS } from '../lib/systemSettings'
+import { MESSAGES, getErrorMessage } from '../lib/messages'
 import {
   normalizeLeaveStatus,
   getLeaveStatusLabel,
@@ -55,21 +60,22 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
   onClose,
   onUpdated,
   barangayName,
-  officeName = 'Office of the Municipal Health',
-  hrmoName = 'Catherine C. Gatchalian',
-  hrmoTitle = 'MGDH I - HRMO',
-  mhoName = 'Joanne Marie V. Dueñas',
-  mhoTitle = 'Municipal Health Officer',
+  officeName = DEFAULT_SYSTEM_SETTINGS.office_name,
+  hrmoName = DEFAULT_SYSTEM_SETTINGS.hrmo_name,
+  hrmoTitle = DEFAULT_SYSTEM_SETTINGS.hrmo_title,
+  mhoName = DEFAULT_SYSTEM_SETTINGS.mho_name,
+  mhoTitle = DEFAULT_SYSTEM_SETTINGS.mho_title,
 }) => {
   const { user: authUser, role: authRole, refreshProfile } = useAuth()
   const { currentUser, availableProfiles } = useDevRole()
+  const { showToast } = useToast()
   const activeUserId = authUser?.id || currentUser.id
   const activeRole = authRole || currentUser.role
   const { isActiveDelegate } = useApprovalAuthority(activeUserId, activeRole, availableProfiles)
 
   const [approvalLogs, setApprovalLogs] = useState<ApprovalLog[]>([])
   const [actionBusy, setActionBusy] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false)
 
   useEffect(() => {
     let isMounted = true
@@ -85,18 +91,27 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
           .eq('application_id', application.id)
           .order('timestamp', { ascending: true })
 
-        if (!error && data && isMounted) {
+        if (error) {
+          throw new Error(error.message)
+        }
+        if (data && isMounted) {
           setApprovalLogs(data)
         }
-      } catch {
-        if (isMounted) setApprovalLogs([])
+      } catch (err) {
+        if (isMounted) {
+          setApprovalLogs([])
+          showToast({
+            type: 'warning',
+            message: `${MESSAGES.common.approvalLogsLoadFailed} (${getErrorMessage(err)})`,
+          })
+        }
       }
     }
     loadLogs()
     return () => {
       isMounted = false
     }
-  }, [isOpen, application])
+  }, [isOpen, application, showToast])
 
   if (!isOpen || !application) return null
 
@@ -111,24 +126,23 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
 
   const handleSubmitDraft = async () => {
     setActionBusy(true)
-    setActionError(null)
     try {
       const { error } = await supabase.rpc('submit_draft_leave', {
         p_leave_id: application.id,
       })
       if (error) throw new Error(error.message)
+      showToast({ type: 'success', message: MESSAGES.decisions.draftSubmitSuccess })
       onUpdated?.()
       onClose()
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
+      showToast({ type: 'error', message: getErrorMessage(err) })
     } finally {
       setActionBusy(false)
     }
   }
 
-  const handleCancelApplication = async () => {
+  const handleConfirmCancelApplication = async () => {
     setActionBusy(true)
-    setActionError(null)
     try {
       const { error } = await supabase.rpc('cancel_leave', {
         p_leave_id: application.id,
@@ -139,10 +153,18 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
       })
       if (error) throw new Error(error.message)
       refreshProfile().catch(console.error)
+      showToast({
+        type: 'success',
+        message:
+          normStatus === 'APPROVED'
+            ? MESSAGES.decisions.cancelSuccessRestored
+            : MESSAGES.decisions.cancelSuccessPending,
+      })
+      setConfirmCancelOpen(false)
       onUpdated?.()
       onClose()
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
+      showToast({ type: 'error', message: getErrorMessage(err) })
     } finally {
       setActionBusy(false)
     }
@@ -171,32 +193,40 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
     : null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
-      <div className="relative w-full max-w-3xl my-auto sm:my-6 rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden max-h-[92dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150">
-        {/* Form 6 Top Header Banner */}
-        <div className="bg-slate-900 text-white px-4 sm:px-6 py-3.5 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5">
-            <FileText className="h-5 w-5 text-teal-400 shrink-0" />
-            <div>
-              <span className="text-2xs uppercase tracking-widest text-slate-400 font-semibold block">
-                Civil Service Form No. 6 (Revised 2020)
-              </span>
-              <h2 className="text-xs sm:text-sm font-bold text-white flex items-center gap-2 flex-wrap">
-                <span>Application for Leave</span>
-                <span className="text-3xs sm:text-xs font-mono font-medium text-teal-300 bg-teal-950/60 border border-teal-800/80 px-2 py-0.5 rounded-md">
-                  {application.control_number || `Leave-${application.id}`}
+    <>
+      <Modal
+        isOpen={isOpen}
+        onClose={onClose}
+        title="CS Form No. 6 Application for Leave"
+        maxWidthClass="max-w-3xl"
+        preventClose={actionBusy}
+      >
+        <div className="overflow-hidden flex flex-col max-h-[90dvh]">
+          {/* Form 6 Top Header Banner */}
+          <div className="bg-slate-900 text-white px-4 sm:px-6 py-3.5 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2.5">
+              <FileText className="h-5 w-5 text-teal-400 shrink-0" />
+              <div>
+                <span className="text-2xs uppercase tracking-widest text-slate-400 font-semibold block">
+                  Civil Service Form No. 6 (Revised 2020)
                 </span>
-              </h2>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white flex items-center gap-2 flex-wrap">
+                  <span>Application for Leave</span>
+                  <span className="font-mono text-xs font-medium text-teal-300 bg-teal-950/60 border border-teal-800/80 px-2 py-0.5 rounded-md">
+                    {application.control_number || `Leave-${application.id}`}
+                  </span>
+                </h2>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close dialog"
+              className="rounded-lg p-2 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+            >
+              <X className="h-5 w-5" />
+            </button>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close dialog"
-            className="rounded-lg p-2 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
 
         {/* Form Body - CS Form 6 Layout */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-5 text-xs text-slate-800 flex-1">
@@ -558,12 +588,6 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
                 />
               </div>
 
-              {actionError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-2xs font-semibold text-red-700">
-                  {actionError}
-                </div>
-              )}
-
               {/* MHO Signatory Footer */}
               {(() => {
                 const sig = resolveCsForm6Signatories(application, availableProfiles, mhoName, mhoTitle)
@@ -626,7 +650,7 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
               <button
                 type="button"
                 disabled={actionBusy}
-                onClick={handleCancelApplication}
+                onClick={() => setConfirmCancelOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-4 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 transition-colors"
               >
                 {actionBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />}
@@ -635,13 +659,29 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="rounded-full bg-slate-900 px-5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
           >
             Close
           </button>
         </div>
-      </div>
-    </div>
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        isOpen={confirmCancelOpen}
+        title={MESSAGES.decisions.cancelConfirmTitle(canCancelApproved)}
+        message={MESSAGES.decisions.cancelConfirmBody(
+          application.control_number || `Leave-${application.id}`,
+          canCancelApproved
+        )}
+        confirmLabel={canCancelApproved ? 'Cancel & Restore Credits' : 'Cancel Application'}
+        variant="danger"
+        isBusy={actionBusy}
+        onConfirm={handleConfirmCancelApplication}
+        onCancel={() => setConfirmCancelOpen(false)}
+      />
+    </>
   )
 }

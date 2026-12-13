@@ -5,19 +5,22 @@ import {
   Calendar,
   PlusCircle,
   RotateCcw,
-  XCircle,
-  CheckCircle2,
   Loader2,
-  X,
   AlertTriangle,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
+import { useToast } from '../../context/ToastContext'
+import { DEFAULT_SYSTEM_SETTINGS } from '../../lib/systemSettings'
+import { MESSAGES, getErrorMessage } from '../../lib/messages'
+import { delegationSchema, getZodFieldErrors } from '../../lib/validation'
 import { PageHeader } from '../../components/PageHeader'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
 import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { FieldErrorPopover } from '../../components/FieldPopover'
 import type { Database } from '../../types/database.types'
 
 type ApprovalDelegation = Database['public']['Tables']['approval_delegations']['Row']
@@ -39,6 +42,7 @@ function getTodayManilaIso(): string {
 export const DelegationScreen: React.FC = () => {
   const { currentUser, availableProfiles } = useDevRole()
   const { role: authRole } = useAuth()
+  const { showToast } = useToast()
   const activeRole = authRole || currentUser.role
   const isAuthorized = activeRole === 'MHO_ADMIN' || activeRole === 'MHO_HEAD'
 
@@ -48,25 +52,26 @@ export const DelegationScreen: React.FC = () => {
   const [higherAuthorityId, setHigherAuthorityId] = useState<string>('')
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
   // Assign Delegation Form
   const [delegateId, setDelegateId] = useState<string>('')
   const [startDate, setStartDate] = useState<string>(todayIso)
   const [endDate, setEndDate] = useState<string>(todayIso)
   const [reason, setReason] = useState<string>('')
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<'delegateId' | 'startDate' | 'endDate' | 'reason', string>>>({})
   const [isSaving, setIsSaving] = useState<boolean>(false)
   const [isSavingHigher, setIsSavingHigher] = useState<boolean>(false)
   const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false)
   const [revokingId, setRevokingId] = useState<string | null>(null)
+  const [confirmRevokeDel, setConfirmRevokeDel] = useState<ApprovalDelegation | null>(null)
 
   // System Settings & Signatory Configuration
-  const [minDutyStaff, setMinDutyStaff] = useState<string>('2')
-  const [officeName, setOfficeName] = useState<string>('Office of the Municipal Health')
-  const [hrmoName, setHrmoName] = useState<string>('Catherine C. Gatchalian')
-  const [hrmoTitle, setHrmoTitle] = useState<string>('MGDH I - HRMO')
-  const [mhoName, setMhoName] = useState<string>('Joanne Marie V. Dueñas')
-  const [mhoTitle, setMhoTitle] = useState<string>('Municipal Health Officer')
+  const [minDutyStaff, setMinDutyStaff] = useState<string>(String(DEFAULT_SYSTEM_SETTINGS.min_duty_staff))
+  const [officeName, setOfficeName] = useState<string>(DEFAULT_SYSTEM_SETTINGS.office_name)
+  const [hrmoName, setHrmoName] = useState<string>(DEFAULT_SYSTEM_SETTINGS.hrmo_name)
+  const [hrmoTitle, setHrmoTitle] = useState<string>(DEFAULT_SYSTEM_SETTINGS.hrmo_title)
+  const [mhoName, setMhoName] = useState<string>(DEFAULT_SYSTEM_SETTINGS.mho_name)
+  const [mhoTitle, setMhoTitle] = useState<string>(DEFAULT_SYSTEM_SETTINGS.mho_title)
 
   const loadData = useCallback(async () => {
     setIsLoading(true)
@@ -136,17 +141,19 @@ export const DelegationScreen: React.FC = () => {
 
   const handleAssignDelegation = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!effectiveDelegateId || !startDate || !endDate || !reason.trim()) {
-      setFeedback({ type: 'error', message: 'Please fill in delegate, date range, and reason.' })
-      return
-    }
-    if (endDate < startDate) {
-      setFeedback({ type: 'error', message: 'End date cannot be earlier than start date.' })
+    setFieldErrors({})
+    const errs = getZodFieldErrors(delegationSchema, {
+      delegateId: effectiveDelegateId,
+      startDate,
+      endDate,
+      reason,
+    })
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs)
       return
     }
 
     setIsSaving(true)
-    setFeedback(null)
     try {
       const { error } = await supabase.rpc('create_approval_delegation', {
         p_delegate_id: effectiveDelegateId,
@@ -160,37 +167,39 @@ export const DelegationScreen: React.FC = () => {
 
       setReason('')
       await loadData()
-      setFeedback({
+      showToast({
         type: 'success',
-        message: `Assigned ${resolveName(effectiveDelegateId)} as Acting MHO Head / OIC (${startDate} to ${endDate}).`,
+        message: MESSAGES.delegation.assignedSuccess(resolveName(effectiveDelegateId), startDate, endDate),
       })
     } catch (err) {
-      setFeedback({
+      showToast({
         type: 'error',
-        message: `Failed to assign delegation: ${err instanceof Error ? err.message : String(err)}`,
+        message: MESSAGES.delegation.assignFailed(getErrorMessage(err)),
       })
     } finally {
       setIsSaving(false)
     }
   }
 
-  const handleRevoke = async (delegationId: string) => {
+  const handleConfirmRevoke = async () => {
+    if (!confirmRevokeDel) return
+    const delegationId = confirmRevokeDel.id
     setRevokingId(delegationId)
-    setFeedback(null)
     try {
       const { error } = await supabase.rpc('revoke_approval_delegation', {
         p_delegation_id: delegationId,
       })
       if (error) throw new Error(error.message)
+      setConfirmRevokeDel(null)
       await loadData()
-      setFeedback({
+      showToast({
         type: 'success',
-        message: 'Acting MHO Head / OIC delegation revoked.',
+        message: MESSAGES.delegation.revokedSuccess,
       })
     } catch (err) {
-      setFeedback({
+      showToast({
         type: 'error',
-        message: `Failed to revoke delegation: ${err instanceof Error ? err.message : String(err)}`,
+        message: MESSAGES.delegation.revokeFailed(getErrorMessage(err)),
       })
     } finally {
       setRevokingId(null)
@@ -199,7 +208,6 @@ export const DelegationScreen: React.FC = () => {
 
   const handleSaveHigherAuthority = async () => {
     setIsSavingHigher(true)
-    setFeedback(null)
     try {
       const { error } = await supabase.from('system_settings').upsert({
         key: 'higher_authority_user_id',
@@ -209,14 +217,14 @@ export const DelegationScreen: React.FC = () => {
         updated_at: new Date().toISOString(),
       })
       if (error) throw new Error(error.message)
-      setFeedback({
+      showToast({
         type: 'success',
-        message: 'Higher authority approver configuration saved.',
+        message: MESSAGES.delegation.higherAuthSaved,
       })
     } catch (err) {
-      setFeedback({
+      showToast({
         type: 'error',
-        message: `Failed to save higher authority setting: ${err instanceof Error ? err.message : String(err)}`,
+        message: MESSAGES.delegation.higherAuthFailed(getErrorMessage(err)),
       })
     } finally {
       setIsSavingHigher(false)
@@ -226,24 +234,23 @@ export const DelegationScreen: React.FC = () => {
   const handleSaveSystemSettings = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsSavingSettings(true)
-    setFeedback(null)
     try {
       const now = new Date().toISOString()
       const entries = [
-        { key: 'min_duty_staff', value: String(Math.max(1, parseInt(minDutyStaff, 10) || 2)), updated_at: now },
-        { key: 'office_name', value: officeName.trim() || 'Office of the Municipal Health', updated_at: now },
-        { key: 'hrmo_name', value: hrmoName.trim() || 'Catherine C. Gatchalian', updated_at: now },
-        { key: 'hrmo_title', value: hrmoTitle.trim() || 'MGDH I - HRMO', updated_at: now },
-        { key: 'mho_name', value: mhoName.trim() || 'Joanne Marie V. Dueñas', updated_at: now },
-        { key: 'mho_title', value: mhoTitle.trim() || 'Municipal Health Officer', updated_at: now },
+        { key: 'min_duty_staff', value: String(Math.max(1, parseInt(minDutyStaff, 10) || DEFAULT_SYSTEM_SETTINGS.min_duty_staff)), updated_at: now },
+        { key: 'office_name', value: officeName.trim() || DEFAULT_SYSTEM_SETTINGS.office_name, updated_at: now },
+        { key: 'hrmo_name', value: hrmoName.trim() || DEFAULT_SYSTEM_SETTINGS.hrmo_name, updated_at: now },
+        { key: 'hrmo_title', value: hrmoTitle.trim() || DEFAULT_SYSTEM_SETTINGS.hrmo_title, updated_at: now },
+        { key: 'mho_name', value: mhoName.trim() || DEFAULT_SYSTEM_SETTINGS.mho_name, updated_at: now },
+        { key: 'mho_title', value: mhoTitle.trim() || DEFAULT_SYSTEM_SETTINGS.mho_title, updated_at: now },
       ]
       const { error } = await supabase.from('system_settings').upsert(entries)
       if (error) throw new Error(error.message)
-      setFeedback({ type: 'success', message: 'System DSS thresholds and CS Form 6 signatories updated.' })
+      showToast({ type: 'success', message: MESSAGES.delegation.settingsSaved })
     } catch (err) {
-      setFeedback({
+      showToast({
         type: 'error',
-        message: `Failed to update settings: ${err instanceof Error ? err.message : String(err)}`,
+        message: MESSAGES.delegation.settingsFailed(getErrorMessage(err)),
       })
     } finally {
       setIsSavingSettings(false)
@@ -275,54 +282,30 @@ export const DelegationScreen: React.FC = () => {
         }
       />
 
-      {feedback && (
-        <div
-          role="alert"
-          className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-xs font-semibold shadow-2xs ${
-            feedback.type === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-red-200 bg-red-50 text-red-800'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-            ) : (
-              <XCircle className="h-4 w-4 shrink-0 text-red-600" />
-            )}
-            <span>{feedback.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="rounded p-1 hover:bg-black/5"
-            aria-label="Dismiss"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Assign New Acting Head */}
         <div className="lg:col-span-5 space-y-6">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft space-y-4">
             <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
               <UserCheck className="h-4 w-4 text-teal-700" />
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+              <h2 className="type-section-title text-slate-900">
                 Assign Acting MHO Head / OIC
               </h2>
             </div>
 
-            <form onSubmit={handleAssignDelegation} className="space-y-4 text-xs">
-              <div className="space-y-1.5">
+            <form onSubmit={handleAssignDelegation} noValidate className="space-y-4 text-xs">
+              <div className="relative space-y-1.5">
                 <label className="block font-bold text-slate-700" htmlFor="delegateSelect">
                   Designated Acting Head / OIC *
                 </label>
+                <FieldErrorPopover id="delegate-error" message={fieldErrors.delegateId} />
                 <select
                   id="delegateSelect"
                   value={effectiveDelegateId}
-                  onChange={(e) => setDelegateId(e.target.value)}
+                  onChange={(e) => {
+                    setDelegateId(e.target.value)
+                    setFieldErrors((p) => ({ ...p, delegateId: undefined }))
+                  }}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
                 >
                   {eligibleDelegates.map((p) => (
@@ -334,47 +317,62 @@ export const DelegationScreen: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
+                <div className="relative space-y-1.5">
                   <label className="block font-bold text-slate-700" htmlFor="delStartDate">
                     Start Date *
                   </label>
+                  <FieldErrorPopover id="delStart-error" message={fieldErrors.startDate} />
                   <input
                     id="delStartDate"
                     type="date"
-                    required
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
+                    onChange={(e) => {
+                      setStartDate(e.target.value)
+                      setFieldErrors((p) => ({ ...p, startDate: undefined }))
+                    }}
+                    className={`h-10 w-full rounded-lg border bg-white px-3 text-xs text-slate-900 focus:outline-hidden ${
+                      fieldErrors.startDate ? 'border-red-400 focus:border-red-600' : 'border-slate-300 focus:border-teal-700'
+                    }`}
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="relative space-y-1.5">
                   <label className="block font-bold text-slate-700" htmlFor="delEndDate">
                     End Date *
                   </label>
+                  <FieldErrorPopover id="delEnd-error" message={fieldErrors.endDate} />
                   <input
                     id="delEndDate"
                     type="date"
-                    required
                     min={startDate}
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
+                    onChange={(e) => {
+                      setEndDate(e.target.value)
+                      setFieldErrors((p) => ({ ...p, endDate: undefined }))
+                    }}
+                    className={`h-10 w-full rounded-lg border bg-white px-3 text-xs text-slate-900 focus:outline-hidden ${
+                      fieldErrors.endDate ? 'border-red-400 focus:border-red-600' : 'border-slate-300 focus:border-teal-700'
+                    }`}
                   />
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="relative space-y-1.5">
                 <label className="block font-bold text-slate-700" htmlFor="delReason">
                   Reason / Office Order Reference *
                 </label>
+                <FieldErrorPopover id="delReason-error" message={fieldErrors.reason} />
                 <textarea
                   id="delReason"
                   rows={2}
-                  required
                   value={reason}
-                  onChange={(e) => setReason(e.target.value)}
+                  onChange={(e) => {
+                    setReason(e.target.value)
+                    setFieldErrors((p) => ({ ...p, reason: undefined }))
+                  }}
                   placeholder="e.g. MHO Head on official travel / leave per Office Order No. 2026-14"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-teal-700 focus:outline-hidden"
+                  className={`w-full rounded-lg border bg-white px-3 py-2 text-xs text-slate-900 focus:outline-hidden ${
+                    fieldErrors.reason ? 'border-red-400 focus:border-red-600' : 'border-slate-300 focus:border-teal-700'
+                  }`}
                 />
               </div>
 
@@ -595,7 +593,7 @@ export const DelegationScreen: React.FC = () => {
                           <button
                             type="button"
                             disabled={revokingId === del.id}
-                            onClick={() => handleRevoke(del.id)}
+                            onClick={() => setConfirmRevokeDel(del)}
                             className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-3 py-1 text-2xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 transition-colors"
                           >
                             {revokingId === del.id ? (
@@ -619,6 +617,21 @@ export const DelegationScreen: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmRevokeDel)}
+        title={MESSAGES.delegation.revokeConfirmTitle}
+        message={
+          confirmRevokeDel
+            ? MESSAGES.delegation.revokeConfirmBody(resolveName(confirmRevokeDel.delegate_id))
+            : ''
+        }
+        confirmLabel="Revoke Delegation"
+        variant="danger"
+        isBusy={Boolean(revokingId)}
+        onConfirm={handleConfirmRevoke}
+        onCancel={() => setConfirmRevokeDel(null)}
+      />
     </div>
   )
 }

@@ -12,8 +12,10 @@ import {
 } from 'lucide-react'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
+import { useToast } from '../../context/ToastContext'
 import { supabase } from '../../lib/supabase'
 import { useBarangays } from '../../lib/barangays'
+import { MESSAGES, getErrorMessage } from '../../lib/messages'
 import {
   useApprovalAuthority,
   normalizeLeaveStatus,
@@ -44,6 +46,7 @@ type LeaveApplication = Database['public']['Tables']['leave_applications']['Row'
 export const ApprovalQueueScreen: React.FC = () => {
   const { currentUser, availableProfiles } = useDevRole()
   const { user: authUser, role: authRole, refreshProfile } = useAuth()
+  const { showToast } = useToast()
   const { settings } = useSystemSettings()
   const { barangays } = useBarangays()
 
@@ -61,7 +64,6 @@ export const ApprovalQueueScreen: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const showSkeleton = useSkeletonDelayedLoading(isLoading)
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
   // Decision Modal State
   const [selectedApp, setSelectedApp] = useState<LeaveApplication | null>(null)
@@ -181,7 +183,6 @@ export const ApprovalQueueScreen: React.FC = () => {
     decisionPayload: ApprovalPayload | RejectionPayload | RecommendationPayload | string
   ) => {
     setIsProcessing(true)
-    setFeedback(null)
 
     try {
       if (decisionAction === 'RECOMMEND') {
@@ -193,9 +194,9 @@ export const ApprovalQueueScreen: React.FC = () => {
         })
         if (error) throw new Error(error.message)
 
-        setFeedback({
+        showToast({
           type: 'success',
-          message: `Section 7.B recommendation recorded for application #${applicationId}.`,
+          message: MESSAGES.decisions.recommendedSuccess(applicationId),
         })
       } else if (decisionAction === 'APPROVE') {
         const payload: ApprovalPayload =
@@ -218,9 +219,9 @@ export const ApprovalQueueScreen: React.FC = () => {
         })
         if (error) throw new Error(error.message)
 
-        setFeedback({
+        showToast({
           type: 'success',
-          message: `Application #${applicationId} approved and leave credits deducted.`,
+          message: MESSAGES.decisions.approvedSuccess(applicationId),
         })
       } else {
         const payload: RejectionPayload =
@@ -239,9 +240,9 @@ export const ApprovalQueueScreen: React.FC = () => {
         })
         if (error) throw new Error(error.message)
 
-        setFeedback({
+        showToast({
           type: 'success',
-          message: `Application #${applicationId} disapproved.`,
+          message: MESSAGES.decisions.disapprovedSuccess(applicationId),
         })
       }
 
@@ -251,10 +252,10 @@ export const ApprovalQueueScreen: React.FC = () => {
       setDecisionAction(null)
       refreshProfile().catch(console.error)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setFeedback({
+      showToast({
         type: 'error',
-        message: `Failed to process decision: ${msg}`,
+        title: 'Decision Failed',
+        message: MESSAGES.decisions.decisionFailed(getErrorMessage(err)),
       })
     } finally {
       setIsProcessing(false)
@@ -425,24 +426,6 @@ export const ApprovalQueueScreen: React.FC = () => {
         }
       />
 
-      {feedback && (
-        <div
-          className={`flex items-center justify-between rounded-xl p-4 text-xs font-medium border ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-red-50 text-red-800 border-red-200'
-          }`}
-        >
-          <span>{feedback.message}</span>
-          <button
-            onClick={() => setFeedback(null)}
-            className="text-xs font-bold underline ml-4 hover:opacity-80"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
       {/* Reviewer Authority Notice */}
       <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4 text-xs text-teal-900 flex flex-col sm:flex-row justify-between sm:items-center gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -490,7 +473,7 @@ export const ApprovalQueueScreen: React.FC = () => {
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-soft space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">
+                  <h2 className="type-section-title text-slate-900">
                     Stage 2 &bull; Direct Supervisor Recommendation (Section 7.B)
                   </h2>
                   <p className="text-2xs text-slate-500">
@@ -512,7 +495,7 @@ export const ApprovalQueueScreen: React.FC = () => {
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-soft space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">
+                  <h2 className="type-section-title text-slate-900">
                     Stage 3 &bull; MHO Head / Acting Head Final Decision (Sections 7.C &amp; 7.D)
                   </h2>
                   <p className="text-2xs text-slate-500">

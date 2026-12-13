@@ -7,7 +7,9 @@ import {
   AlertTriangle,
   X,
   Eye,
+  Loader2,
 } from 'lucide-react'
+import { Modal } from './Modal'
 import {
   getCalendarMonthGrid,
   isDateInRange,
@@ -174,9 +176,15 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
-          <h2 className="text-base sm:text-lg font-bold text-slate-900">
+          <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900">
             {MONTH_NAMES[month]} {year}
           </h2>
+          {isLoading && (
+            <span className="inline-flex items-center gap-1 text-2xs font-medium text-teal-700">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              Updating...
+            </span>
+          )}
         </div>
 
         {/* Quick Filters */}
@@ -237,7 +245,7 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
               className="h-2.5 w-5 rounded border border-amber-400 bg-amber-50 inline-block"
               style={{
                 backgroundImage:
-                  'repeating-linear-gradient(45deg, #fef3c7, #fef3c7 4px, #fde68a 4px, #fde68a 8px)',
+                  'repeating-linear-gradient(45deg, var(--calendar-stripe-light), var(--calendar-stripe-light) 4px, var(--calendar-stripe-dark) 4px, var(--calendar-stripe-dark) 8px)',
               }}
             />
             <span className="font-medium text-slate-700">Pending (Striped)</span>
@@ -348,11 +356,11 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                             }`}
                             style={
                               !isPending && !isRejected
-                                ? { backgroundColor: theme.chartBg || '#0f766e' }
+                                ? { backgroundColor: theme.chartBg || 'var(--calendar-accent-fallback)' }
                                 : undefined
                             }
                           >
-                            <span className="font-mono text-4xs uppercase px-1 py-0.2 rounded bg-black/15 shrink-0">
+                            <span className="font-mono text-[10px] uppercase px-1 py-0.2 rounded bg-black/15 shrink-0">
                               {leave.leave_type}
                             </span>
                             <span className="truncate">{leave.employee_name}</span>
@@ -448,7 +456,7 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                         <div className="shrink-0 flex items-center gap-1.5">
                           <span
                             className="text-3xs font-bold px-1.5 py-0.5 rounded text-white"
-                            style={{ backgroundColor: theme.chartBg || '#0f766e' }}
+                            style={{ backgroundColor: theme.chartBg || 'var(--calendar-accent-fallback)' }}
                           >
                             {leave.leave_type}
                           </span>
@@ -474,13 +482,18 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
         )}
       </div>
 
-      {/* "+N More" / Day Leaves Popover Dialog */}
-      {activeDayModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-100">
-          <div className="relative w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl border border-slate-200 space-y-4">
+      {/* "+N More" / Day Leaves Dialog */}
+      <Modal
+        isOpen={Boolean(activeDayModal)}
+        onClose={() => setActiveDayModal(null)}
+        title={activeDayModal ? `Staff on Leave (${activeDayModal.dateStr})` : 'Staff on Leave'}
+        maxWidthClass="max-w-md"
+      >
+        {activeDayModal && (
+          <div className="p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 className="font-bold text-slate-900 text-sm">
+                <h3 className="font-display text-lg font-bold text-slate-900">
                   Staff on Leave ({activeDayModal.dateStr})
                 </h3>
                 <p className="text-2xs text-slate-500">
@@ -488,7 +501,9 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setActiveDayModal(null)}
+                aria-label="Close day schedule"
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
               >
                 <X className="h-4 w-4" />
@@ -512,11 +527,12 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span
                         className="text-3xs font-bold px-1.5 py-0.5 rounded text-white"
-                        style={{ backgroundColor: theme.chartBg || '#0f766e' }}
+                        style={{ backgroundColor: theme.chartBg || 'var(--calendar-accent-fallback)' }}
                       >
                         {leave.leave_type}
                       </span>
                       <button
+                        type="button"
                         onClick={() => {
                           setActiveDayModal(null)
                           onViewApplication(leave)
@@ -534,6 +550,7 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
 
             <div className="pt-2 border-t border-slate-100 text-right">
               <button
+                type="button"
                 onClick={() => setActiveDayModal(null)}
                 className="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors"
               >
@@ -541,8 +558,8 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   )
 }

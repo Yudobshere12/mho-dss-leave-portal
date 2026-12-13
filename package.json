@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/eb-garamond": "^5.3.1",
     "@fontsource/inter": "^5.3.0",
     "@hookform/resolvers": "^7.0.6",
     "@supabase/supabase-js": "^2.119.0",

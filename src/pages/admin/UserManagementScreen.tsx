@@ -15,8 +15,11 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { useDevRole } from '../../context/DevRoleContext'
+import { useToast } from '../../context/ToastContext'
 import { supabase } from '../../lib/supabase'
 import { useBarangays, EMPLOYMENT_STATUS_OPTIONS } from '../../lib/barangays'
+import { MESSAGES, getErrorMessage } from '../../lib/messages'
+import { userEditSchema, getZodFieldErrors } from '../../lib/validation'
 import {
   STAFF_CADRE_OPTIONS,
   SEPARATION_STATUS_OPTIONS,
@@ -25,9 +28,12 @@ import {
   hasPaidLeaveEntitlement,
 } from '../../utils/workforce'
 import { PageHeader } from '../../components/PageHeader'
-import { LoadingState } from '../../components/LoadingState'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
+import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
+import { Modal } from '../../components/Modal'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { FieldErrorPopover } from '../../components/FieldPopover'
 import { UserManagementSkeleton } from './UserManagementSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import type {
@@ -43,6 +49,7 @@ type Profile = Database['public']['Tables']['profiles']['Row']
 export const UserManagementScreen: React.FC = () => {
   const { user: authUser, role: authRole } = useAuth()
   const { currentUser } = useDevRole()
+  const { showToast } = useToast()
   const { barangays } = useBarangays()
 
   // Component-level Guard: MHO_ADMIN only
@@ -54,7 +61,8 @@ export const UserManagementScreen: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const showSkeleton = useSkeletonDelayedLoading(isLoading)
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
+  const [confirmRejectUser, setConfirmRejectUser] = useState<Profile | null>(null)
+  const [editFieldErrors, setEditFieldErrors] = useState<Partial<Record<'fullName', string>>>({})
 
   // Quick Action Pending Review state (stores role selection per pending row)
   const [reviewRoles, setReviewRoles] = useState<Record<string, UserRole>>({})
@@ -144,32 +152,23 @@ export const UserManagementScreen: React.FC = () => {
     return (
       <div className="space-y-6">
         <PageHeader title="User Management" />
-        <div className="rounded-2xl border border-red-200 bg-red-50/50 p-8 text-center max-w-lg mx-auto">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-700 mb-3">
-            <XCircle className="h-6 w-6" />
-          </div>
-          <h2 className="text-base font-bold text-slate-900 mb-1">Access Restricted</h2>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Only users with the <span className="font-semibold text-slate-800">MHO_ADMIN</span> role can access User Management and approve accounts.
-          </p>
-        </div>
+        <NotAuthorizedFallback message="Only users with the MHO_ADMIN role can access User Management and approve accounts." />
       </div>
     )
   }
 
   // Handle Approve / Reject via review_user RPC
-  const handleReviewUser = async (targetUser: Profile, newStatus: 'approved' | 'rejected') => {
+  const executeReviewUser = async (targetUser: Profile, newStatus: 'approved' | 'rejected') => {
     if (targetUser.id === currentUserId) {
-      setFeedback({
+      showToast({
         type: 'error',
-        message: 'You cannot approve or reject your own account.',
+        message: MESSAGES.users.selfRoleGuard,
       })
       return
     }
 
     const assignedRole = reviewRoles[targetUser.id] || targetUser.role || 'STAFF'
     setProcessingUserIds((prev) => ({ ...prev, [targetUser.id]: true }))
-    setFeedback(null)
 
     try {
       const { error } = await supabase.rpc('review_user', {
@@ -196,15 +195,15 @@ export const UserManagementScreen: React.FC = () => {
         )
       )
 
-      setFeedback({
+      showToast({
         type: 'success',
-        message: `Account for ${targetUser.full_name || targetUser.email} has been ${newStatus} as ${assignedRole}.`,
+        message: MESSAGES.users.reviewedSuccess(targetUser.full_name || targetUser.email, newStatus, assignedRole),
       })
+      setConfirmRejectUser(null)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setFeedback({
+      showToast({
         type: 'error',
-        message: `Failed to review user: ${msg}`,
+        message: MESSAGES.users.reviewFailed(getErrorMessage(err)),
       })
     } finally {
       setProcessingUserIds((prev) => ({ ...prev, [targetUser.id]: false }))
@@ -235,6 +234,7 @@ export const UserManagementScreen: React.FC = () => {
     setSickCredits(p.sick_credits ?? 15.0)
     setEmergencyCredits(p.emergency_credits ?? 5.0)
     setIsActive(p.is_active ?? true)
+    setEditFieldErrors({})
     setIsEditModalOpen(true)
 
     // Fetch confidential monthly salary if caller is MHO_ADMIN
@@ -268,16 +268,22 @@ export const UserManagementScreen: React.FC = () => {
     // Prevent admin from editing their own role or status
     if (selectedProfile.id === currentUserId) {
       if (role !== selectedProfile.role || status !== selectedProfile.status) {
-        setFeedback({
+        showToast({
           type: 'error',
-          message: 'Safety rule: You cannot modify your own role or approval status.',
+          message: MESSAGES.users.selfRoleGuard,
         })
         return
       }
     }
 
+    const errs = getZodFieldErrors(userEditSchema, { fullName })
+    if (Object.keys(errs).length > 0) {
+      setEditFieldErrors(errs)
+      return
+    }
+    setEditFieldErrors({})
+
     setIsSubmitting(true)
-    setFeedback(null)
 
     try {
       const resolvedIsActive = separationStatus === 'Active' ? isActive : false
@@ -323,17 +329,19 @@ export const UserManagementScreen: React.FC = () => {
         .eq('user_id', selectedProfile.id)
 
       // Save confidential compensation if MHO_ADMIN and monthlySalary is provided
+      let salaryWarning = false
       if (activeRole === 'MHO_ADMIN' && monthlySalary !== '') {
         try {
-          await supabase
+          const { error: compError } = await supabase
             .from('employee_compensation')
             .upsert({
               user_id: selectedProfile.id,
               monthly_salary: Number(monthlySalary),
               updated_at: new Date().toISOString(),
             })
-        } catch (compErr) {
-          console.warn('Could not save employee compensation:', compErr)
+          if (compError) throw compError
+        } catch {
+          salaryWarning = true
         }
       }
 
@@ -348,17 +356,23 @@ export const UserManagementScreen: React.FC = () => {
         )
       )
 
-      setFeedback({
-        type: 'success',
-        message: `Profile for "${fullName}" updated successfully.`,
-      })
+      if (salaryWarning) {
+        showToast({
+          type: 'warning',
+          message: MESSAGES.users.profileSalaryWarning(fullName),
+        })
+      } else {
+        showToast({
+          type: 'success',
+          message: MESSAGES.users.profileUpdated(fullName),
+        })
+      }
 
       handleCloseModal()
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setFeedback({
+      showToast({
         type: 'error',
-        message: `Failed to update user: ${msg}`,
+        message: MESSAGES.users.profileUpdateFailed(getErrorMessage(err)),
       })
     } finally {
       setIsSubmitting(false)
@@ -379,35 +393,6 @@ export const UserManagementScreen: React.FC = () => {
           </button>
         }
       />
-
-      {/* Feedback Alert */}
-      {feedback && (
-        <div
-          role="alert"
-          className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-xs font-semibold shadow-2xs ${
-            feedback.type === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-red-200 bg-red-50 text-red-800'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-            ) : (
-              <XCircle className="h-4 w-4 shrink-0 text-red-600" />
-            )}
-            <span>{feedback.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="rounded p-1 hover:bg-black/5"
-            aria-label="Dismiss feedback"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* Tabs Header */}
       <div className="flex items-center border-b border-slate-200 gap-2">
@@ -553,7 +538,7 @@ export const UserManagementScreen: React.FC = () => {
                                 <button
                                   type="button"
                                   disabled={isProcessing}
-                                  onClick={() => handleReviewUser(p, 'approved')}
+                                  onClick={() => executeReviewUser(p, 'approved')}
                                   className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 disabled:opacity-50 transition-colors"
                                 >
                                   {isProcessing ? (
@@ -567,7 +552,7 @@ export const UserManagementScreen: React.FC = () => {
                                 <button
                                   type="button"
                                   disabled={isProcessing}
-                                  onClick={() => handleReviewUser(p, 'rejected')}
+                                  onClick={() => setConfirmRejectUser(p)}
                                   className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 transition-colors"
                                 >
                                   <XCircle className="h-3.5 w-3.5" />
@@ -751,34 +736,50 @@ export const UserManagementScreen: React.FC = () => {
       {/* ========================================================================= */}
       {/* EDIT USER MODAL                                                           */}
       {/* ========================================================================= */}
-      {isEditModalOpen && selectedProfile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-modal max-h-[90vh] overflow-y-auto">
+      <Modal
+        isOpen={Boolean(isEditModalOpen && selectedProfile)}
+        onClose={handleCloseModal}
+        title={selectedProfile ? `Edit User: ${selectedProfile.full_name || selectedProfile.email}` : 'Edit User'}
+        maxWidthClass="max-w-lg"
+        preventClose={isSubmitting}
+      >
+        {selectedProfile && (
+          <div className="p-6">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
               <div className="flex items-center gap-2">
                 <UserCog className="h-5 w-5 text-teal-700" />
-                <h3 className="font-bold text-slate-900 text-sm">
+                <h3 className="font-display font-bold text-slate-900 text-lg">
                   Edit User: {selectedProfile.full_name || selectedProfile.email}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={handleCloseModal}
+                aria-label="Close edit user dialog"
                 className="rounded-lg p-1 min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <form onSubmit={handleEditSubmit} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Full Name *</label>
+            <form onSubmit={handleEditSubmit} noValidate className="space-y-4 text-xs">
+              <div className="relative">
+                <label className="block font-semibold text-slate-700 mb-1" htmlFor="editFullNameInput">
+                  Full Name *
+                </label>
+                <FieldErrorPopover id="editFullName-error" message={editFieldErrors.fullName} />
                 <input
+                  id="editFullNameInput"
                   type="text"
-                  required
                   value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700 focus:bg-white"
+                  aria-invalid={Boolean(editFieldErrors.fullName)}
+                  onChange={(e) => {
+                    setFullName(e.target.value)
+                    if (editFieldErrors.fullName) setEditFieldErrors({})
+                  }}
+                  className={`w-full rounded-xl border bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:bg-white ${
+                    editFieldErrors.fullName ? 'border-red-400 focus:border-red-600' : 'border-slate-300 focus:border-teal-700'
+                  }`}
                 />
               </div>
 
@@ -1103,8 +1104,25 @@ export const UserManagementScreen: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmRejectUser)}
+        title={MESSAGES.users.rejectConfirmTitle}
+        message={
+          confirmRejectUser
+            ? MESSAGES.users.rejectConfirmBody(confirmRejectUser.full_name || confirmRejectUser.email)
+            : ''
+        }
+        confirmLabel="Reject Account"
+        variant="danger"
+        isBusy={Boolean(confirmRejectUser && processingUserIds[confirmRejectUser.id])}
+        onConfirm={() => {
+          if (confirmRejectUser) return executeReviewUser(confirmRejectUser, 'rejected')
+        }}
+        onCancel={() => setConfirmRejectUser(null)}
+      />
     </div>
   )
 }

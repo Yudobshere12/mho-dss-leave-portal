@@ -5,6 +5,23 @@ import type { Database, UserRole } from '../types/database.types'
 type ApprovalDelegation = Database['public']['Tables']['approval_delegations']['Row']
 type Profile = Database['public']['Tables']['profiles']['Row']
 
+export const LEAVE_STATUSES = {
+  DRAFT: 'DRAFT',
+  SUBMITTED: 'SUBMITTED',
+  RECOMMENDED: 'RECOMMENDED',
+  NOT_RECOMMENDED: 'NOT_RECOMMENDED',
+  APPROVED: 'APPROVED',
+  DISAPPROVED: 'DISAPPROVED',
+  CANCELLED: 'CANCELLED',
+} as const
+
+export const PENDING_QUEUE_STATUSES = [
+  LEAVE_STATUSES.SUBMITTED,
+  'PENDING',
+  LEAVE_STATUSES.RECOMMENDED,
+  LEAVE_STATUSES.NOT_RECOMMENDED,
+] as const
+
 export function normalizeLeaveStatus(status: string | null | undefined): string {
   if (!status) return 'SUBMITTED'
   if (status === 'PENDING') return 'SUBMITTED'

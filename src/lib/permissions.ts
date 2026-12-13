@@ -1,5 +1,17 @@
 import type { UserRole } from '../types/database.types'
 
+export const USER_ROLES = {
+  STAFF: 'STAFF',
+  MHO_ADMIN: 'MHO_ADMIN',
+  MHO_HEAD: 'MHO_HEAD',
+} as const satisfies Record<string, UserRole>
+
+export const USER_ROLE_LABELS: Record<UserRole, string> = {
+  STAFF: 'Staff',
+  MHO_ADMIN: 'MHO Admin',
+  MHO_HEAD: 'MHO Head',
+}
+
 export type AppRoute =
   | '/dashboard'
   | '/leaves/apply'

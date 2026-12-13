@@ -36,7 +36,7 @@ export const AccessDeniedScreen: React.FC = () => {
           </span>
         </div>
 
-        <h1 className="text-xl font-bold text-slate-900 mb-2">Access Denied</h1>
+        <h1 className="type-page-title text-slate-900 mb-2">Access Denied</h1>
         <p className="text-sm text-slate-600 mb-6 leading-relaxed">
           Your account request has been reviewed and rejected by the administration, or you do not have permission to access this portal. Please contact your MHO Administrator or HR department for assistance.
         </p>

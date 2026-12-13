@@ -2,35 +2,29 @@ import React, { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
 import { motion } from 'framer-motion'
 import {
   Mail,
   Lock,
   Eye,
   EyeOff,
-  AlertCircle,
   Loader2,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { useToast } from '../../context/ToastContext'
 import { supabase } from '../../lib/supabase'
 import { PrivacyNoticeLink } from '../../components/PrivacyNoticeLink'
+import { FieldErrorPopover, PasswordRulesPopover } from '../../components/FieldPopover'
+import { MESSAGES, getErrorMessage } from '../../lib/messages'
+import { loginSchema, type LoginFormValues } from '../../lib/validation'
 import mhoLogoPng from '../../assets/MHO_logo_cropped.png'
 import lguMhoLogo from '../../assets/LGU_MHO_logo.jpg'
 import visualBesideLogin from '../../assets/Visual_beside_login.jpg'
 
-const loginSchema = z.object({
-  email: z.string().min(1, 'Email is required').email('Please enter a valid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters long'),
-  remember: z.boolean(),
-})
-
-type LoginFormValues = z.infer<typeof loginSchema>
-
 // Map Supabase auth errors to friendly, actionable messages
-const formatAuthError = (err: unknown, mode: 'login' | 'signup'): string => {
+const formatAuthError = (err: unknown): string => {
   if (!(err instanceof Error)) {
-    return 'An unexpected error occurred. Please try again.'
+    return MESSAGES.auth.unexpectedError
   }
 
   const msg = err.message.toLowerCase()
@@ -57,9 +51,10 @@ const formatAuthError = (err: unknown, mode: 'login' | 'signup'): string => {
 export const LoginScreen: React.FC = () => {
   // ── All hooks MUST be called before any early return ──
   const { session, status, signInWithGoogle, signUp } = useAuth()
+  const { showToast } = useToast()
   const [showPassword, setShowPassword] = useState(false)
-  const [authError, setAuthError] = useState<string | null>(null)
-  const [successMsg, setSuccessMsg] = useState<string | null>(null)
+  const [isPasswordFocused, setIsPasswordFocused] = useState(false)
+  const [passwordDraft, setPasswordDraft] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false)
   const [mode, setMode] = useState<'login' | 'signup'>('login')
@@ -68,6 +63,7 @@ export const LoginScreen: React.FC = () => {
   const {
     register,
     handleSubmit,
+    clearErrors,
     formState: { errors },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -87,10 +83,12 @@ export const LoginScreen: React.FC = () => {
 
   // ── Handlers ──
   const onSubmit = async (data: LoginFormValues) => {
-    setAuthError(null)
-    setSuccessMsg(null)
     if (mode === 'signup' && !privacyConsent) {
-      setAuthError('You must acknowledge the RA 10173 Data Privacy Notice before creating an account.')
+      showToast({
+        type: 'warning',
+        title: 'Privacy Notice',
+        message: MESSAGES.auth.privacyConsentRequired,
+      })
       return
     }
     setIsSubmitting(true)
@@ -103,36 +101,48 @@ export const LoginScreen: React.FC = () => {
         if (error) throw error
       } else {
         await signUp(data.email, data.password)
-        setSuccessMsg('Account created! Check your email to confirm, then sign in.')
+        showToast({
+          type: 'success',
+          title: 'Account Created',
+          message: MESSAGES.auth.signupSuccess,
+        })
         setMode('login')
       }
     } catch (err: unknown) {
-      setAuthError(formatAuthError(err, mode))
+      showToast({
+        type: 'error',
+        title: 'Authentication Error',
+        message: formatAuthError(err),
+      })
     } finally {
       setIsSubmitting(false)
     }
   }
 
   const handleGoogleSignIn = async () => {
-    setAuthError(null)
-    setSuccessMsg(null)
     setIsGoogleSubmitting(true)
     try {
       await signInWithGoogle()
     } catch (err: unknown) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Failed to initialize Google sign-in. Please try again.'
-      )
+      showToast({
+        type: 'error',
+        title: 'Google Sign-In Failed',
+        message: getErrorMessage(err, MESSAGES.auth.googleInitFailed),
+      })
     } finally {
       setIsGoogleSubmitting(false)
     }
   }
 
   const toggleMode = () => {
-    setAuthError(null)
-    setSuccessMsg(null)
+    clearErrors()
     setMode((prev) => (prev === 'login' ? 'signup' : 'login'))
   }
+
+  const passwordReg = register('password', {
+    onChange: (e) => setPasswordDraft(e.target.value),
+    onBlur: () => setIsPasswordFocused(false),
+  })
 
   const anyLoading = isSubmitting || isGoogleSubmitting
 
@@ -225,7 +235,7 @@ export const LoginScreen: React.FC = () => {
               <div className="inline-block px-3 py-0.5 rounded-full bg-teal-400/20 border border-teal-300/30 text-teal-200 text-2xs font-semibold backdrop-blur-sm tracking-wide uppercase">
                 Municipal Health Office
               </div>
-              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white tracking-tight drop-shadow-md leading-tight">
+              <h1 className="font-display text-3xl sm:text-4xl lg:text-[2.65rem] font-bold text-white tracking-tight drop-shadow-md leading-tight">
                 MHO Leave DSS Portal
               </h1>
               <p className="text-sm sm:text-base text-teal-100/90 font-normal leading-relaxed drop-shadow-sm max-w-sm">
@@ -253,7 +263,7 @@ export const LoginScreen: React.FC = () => {
 
             {/* Header */}
             <div className="mb-6">
-              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
                 {mode === 'login' ? 'Sign In' : 'Create Account'}
               </h2>
               <div className="mt-1.5 h-1 w-12 rounded-full bg-teal-700" />
@@ -264,41 +274,17 @@ export const LoginScreen: React.FC = () => {
               </p>
             </div>
 
-            {/* Success Message */}
-            {successMsg && (
-              <div
-                role="status"
-                className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900"
-              >
-                <div>
-                  <span className="font-semibold">Success:</span> {successMsg}
-                </div>
-              </div>
-            )}
-
-            {/* Error Alert */}
-            {authError && (
-              <div
-                role="alert"
-                className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-                <div>
-                  <span className="font-semibold">Authentication Error:</span> {authError}
-                </div>
-              </div>
-            )}
-
             {/* Form */}
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
               {/* Email Address */}
-              <div>
+              <div className="relative">
                 <label
                   htmlFor="email-input"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
                   Email Address
                 </label>
+                <FieldErrorPopover id="email-error" message={errors.email?.message} />
                 <div className="relative">
                   <Mail className="h-4 w-4 absolute left-3.5 top-3 text-slate-400" />
                   <input
@@ -317,21 +303,17 @@ export const LoginScreen: React.FC = () => {
                     }`}
                   />
                 </div>
-                {errors.email && (
-                  <p id="email-error" className="mt-1 text-2xs text-red-600 font-medium">
-                    {errors.email.message}
-                  </p>
-                )}
               </div>
 
               {/* Password */}
-              <div>
+              <div className="relative">
                 <label
                   htmlFor="password-input"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
                   Password
                 </label>
+                <FieldErrorPopover id="password-error" message={errors.password?.message} />
                 <div className="relative">
                   <Lock className="h-4 w-4 absolute left-3.5 top-3 text-slate-400" />
                   <input
@@ -342,7 +324,8 @@ export const LoginScreen: React.FC = () => {
                     aria-invalid={Boolean(errors.password)}
                     aria-describedby={errors.password ? 'password-error' : undefined}
                     disabled={anyLoading}
-                    {...register('password')}
+                    onFocus={() => setIsPasswordFocused(true)}
+                    {...passwordReg}
                     className={`w-full rounded-xl border bg-slate-50 pl-10 pr-10 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-teal-700/20 disabled:opacity-60 ${
                       errors.password
                         ? 'border-red-300 focus:border-red-600 focus:ring-red-600/20'
@@ -358,12 +341,11 @@ export const LoginScreen: React.FC = () => {
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
+                  <PasswordRulesPopover
+                    visible={isPasswordFocused && mode === 'signup' && !errors.password}
+                    value={passwordDraft}
+                  />
                 </div>
-                {errors.password && (
-                  <p id="password-error" className="mt-1 text-2xs text-red-600 font-medium">
-                    {errors.password.message}
-                  </p>
-                )}
               </div>
 
               {/* Remember me & Forgot password (login only) */}
