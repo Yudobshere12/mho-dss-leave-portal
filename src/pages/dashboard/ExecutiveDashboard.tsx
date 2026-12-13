@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import {
   Clock,
   CheckCircle2,
@@ -13,10 +13,13 @@ import {
   AlertTriangle,
   Eye,
 } from 'lucide-react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
+import { useToast } from '../../context/ToastContext'
 import { isActionAllowed, isRouteAllowed } from '../../lib/permissions'
+import { getErrorMessage } from '../../lib/messages'
+import { DEFAULT_SYSTEM_SETTINGS } from '../../lib/systemSettings'
 import { supabase } from '../../lib/supabase'
 import { exportToCsv } from '../../utils/csv'
 import { PageHeader } from '../../components/PageHeader'
@@ -43,9 +46,11 @@ type LeaveApplication = Database['public']['Tables']['leave_applications']['Row'
 export const ExecutiveDashboard: React.FC = () => {
   const { currentUser, availableProfiles } = useDevRole()
   const { role: authRole, profile: liveProfile, refreshProfile } = useAuth()
+  const { showToast } = useToast()
   const { settings } = useSystemSettings()
   const activeRole = authRole || currentUser.role
   const location = useLocation()
+  const navigate = useNavigate()
 
   // Use the live profile if available to ensure live balances are always up-to-date
   const effectiveProfile = liveProfile ?? currentUser
@@ -58,19 +63,27 @@ export const ExecutiveDashboard: React.FC = () => {
   const canApprove = isRouteAllowed(activeRole, '/approvals')
   const canViewMonitor = isRouteAllowed(activeRole, '/admin/leaves')
 
+  const [todayStr] = useState<string>(() => new Date().toISOString().slice(0, 10))
   const [applications, setApplications] = useState<LeaveApplication[]>([])
-  const [minStaffThreshold, setMinStaffThreshold] = useState<number>(2)
+  const [minStaffThreshold, setMinStaffThreshold] = useState<number>(DEFAULT_SYSTEM_SETTINGS.min_duty_staff)
   const [viewDetailApp, setViewDetailApp] = useState<LeaveApplication | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const showSkeleton = useSkeletonDelayedLoading(isLoading)
-  const [unauthorizedNotice, setUnauthorizedNotice] = useState<string | null>(
-    (location.state as { unauthorizedRoute?: string })?.unauthorizedRoute
-      ? `You do not have permission to access ${(location.state as { unauthorizedRoute?: string }).unauthorizedRoute}. Redirected to dashboard.`
-      : null
-  )
 
-  const loadData = async () => {
+  useEffect(() => {
+    const unauthorizedRoute = (location.state as { unauthorizedRoute?: string } | null)?.unauthorizedRoute
+    if (unauthorizedRoute) {
+      showToast({
+        type: 'warning',
+        title: 'Access Restricted',
+        message: `You do not have permission to access ${unauthorizedRoute}. Redirected to dashboard.`,
+      })
+      navigate(location.pathname, { replace: true, state: null })
+    }
+  }, [location.state, location.pathname, navigate, showToast])
+
+  const loadData = useCallback(async () => {
     setIsLoading(true)
     setErrorMessage(null)
     try {
@@ -106,16 +119,15 @@ export const ExecutiveDashboard: React.FC = () => {
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setErrorMessage(msg)
+      setErrorMessage(getErrorMessage(err))
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [isStaff, currentUser.id, canViewAggregate, refreshProfile])
 
   useEffect(() => {
     loadData()
-  }, [])
+  }, [loadData])
 
   // Stat Metrics
   const stats = useMemo(() => {
@@ -158,7 +170,6 @@ export const ExecutiveDashboard: React.FC = () => {
       (p) => p.role === 'STAFF' && isActiveEmployed(p)
     ).length
 
-    const todayStr = new Date().toISOString().slice(0, 10)
     const onLeaveToday = applications.filter(
       (a) =>
         normalizeLeaveStatus(a.status) === 'APPROVED' &&
@@ -178,7 +189,7 @@ export const ExecutiveDashboard: React.FC = () => {
       isUnderThreshold,
       minThreshold: minStaffThreshold,
     }
-  }, [availableProfiles, applications, minStaffThreshold])
+  }, [availableProfiles, applications, minStaffThreshold, todayStr])
 
   const peakLoadSummary = useMemo(() => {
     if (!canViewAggregate) return null
@@ -240,23 +251,6 @@ export const ExecutiveDashboard: React.FC = () => {
         }
       />
 
-      {/* Unauthorized URL Attempt Notification */}
-      {unauthorizedNotice && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-amber-900 shadow-2xs"
-        >
-          <span>{unauthorizedNotice}</span>
-          <button
-            type="button"
-            onClick={() => setUnauthorizedNotice(null)}
-            className="rounded p-1 text-amber-700 hover:bg-amber-100"
-          >
-            &times;
-          </button>
-        </div>
-      )}
-
       {/* Balance Summary Card */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
@@ -306,7 +300,7 @@ export const ExecutiveDashboard: React.FC = () => {
                   <Clock className="h-4 w-4" />
                 </div>
               </div>
-              <div className="mt-2 text-2xl font-black text-amber-600">{stats.pending}</div>
+              <div className="mt-2 type-kpi-value text-amber-600">{stats.pending}</div>
               {canApprove && (
                 <div className="mt-1 text-2xs">
                   <Link to="/approvals" className="font-semibold text-amber-700 hover:underline">
@@ -323,7 +317,7 @@ export const ExecutiveDashboard: React.FC = () => {
                   <CheckCircle2 className="h-4 w-4" />
                 </div>
               </div>
-              <div className="mt-2 text-2xl font-black text-emerald-600">{stats.approved}</div>
+              <div className="mt-2 type-kpi-value text-emerald-600">{stats.approved}</div>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
@@ -333,7 +327,7 @@ export const ExecutiveDashboard: React.FC = () => {
                   <XCircle className="h-4 w-4" />
                 </div>
               </div>
-              <div className="mt-2 text-2xl font-black text-rose-600">{stats.rejected}</div>
+              <div className="mt-2 type-kpi-value text-rose-600">{stats.rejected}</div>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
@@ -343,7 +337,7 @@ export const ExecutiveDashboard: React.FC = () => {
                   <FileText className="h-4 w-4" />
                 </div>
               </div>
-              <div className="mt-2 text-2xl font-black text-teal-800">{stats.total}</div>
+              <div className="mt-2 type-kpi-value text-teal-800">{stats.total}</div>
             </div>
           </div>
 
@@ -353,7 +347,7 @@ export const ExecutiveDashboard: React.FC = () => {
               <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 border-b border-slate-100 pb-2.5">
                 <div className="flex items-center gap-2">
                   <Activity className="h-4 w-4 text-teal-700" />
-                  <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                  <h2 className="type-section-title text-slate-900">
                     Duty Staff Coverage Monitor
                   </h2>
                 </div>
@@ -409,7 +403,7 @@ export const ExecutiveDashboard: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                 <div className="flex items-center gap-2">
                   <TrendingUp className="h-4 w-4 text-teal-700" />
-                  <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                  <h2 className="type-section-title text-slate-900">
                     Expected Peak-Period Leave Load
                   </h2>
                 </div>
@@ -480,7 +474,7 @@ export const ExecutiveDashboard: React.FC = () => {
               <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                 <div className="flex items-center gap-2">
                   <TrendingUp className="h-4 w-4 text-teal-700" />
-                  <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                  <h2 className="type-section-title text-slate-900">
                     Leave Category Distribution
                   </h2>
                 </div>
@@ -521,7 +515,7 @@ export const ExecutiveDashboard: React.FC = () => {
               <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                 <div className="flex items-center gap-2">
                   <Calendar className="h-4 w-4 text-teal-700" />
-                  <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                  <h2 className="type-section-title text-slate-900">
                     {isStaff ? 'Your Approved Leaves' : 'Upcoming Approved Leaves'}
                   </h2>
                 </div>
@@ -563,7 +557,7 @@ export const ExecutiveDashboard: React.FC = () => {
             <div className="p-3.5 border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Clock className="h-4 w-4 text-teal-700" />
-                <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                <h2 className="type-section-title text-slate-900">
                   Recent Submissions
                 </h2>
               </div>
