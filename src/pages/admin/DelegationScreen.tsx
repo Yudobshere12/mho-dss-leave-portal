@@ -398,7 +398,7 @@ export const DelegationScreen: React.FC = () => {
               </h2>
             </div>
             <p className="text-2xs text-slate-500">
-              When the MHO Head applies for leave, an active Acting Head / OIC delegate or this configured next higher authority may approve or disapprove it (self-approval is blocked).
+              When the Municipal Health Officer (MHO Head) applies for leave, an active Acting Head / OIC delegate or this configured Next Higher Authority (for example the HRMO / MGDH I or LGU executive approver) may decide Sections 7.C/7.D (self-approval is blocked).
             </p>
             <div className="space-y-2">
               <select
