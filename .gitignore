@@ -36,3 +36,8 @@ backup/
 *.doc
 revision-tracking*
 REVISION_TRACKING*
+
+# QA outputs, screenshots, and local test env
+qa-report/
+.env.test*
+supabase/.temp/
