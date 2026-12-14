@@ -696,6 +696,17 @@ export interface Database {
         }
         Returns: Database['public']['Tables']['profiles']['Row']
       }
+      validate_leave_submission_routing: {
+        Args: {
+          p_user_id?: string | null
+        }
+        Returns: {
+          ok: boolean
+          message: string
+          routing_stage: string
+          reviewer_name: string | null
+        }[]
+      }
       submit_draft_leave: {
         Args: {
           p_leave_id: number
