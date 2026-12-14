@@ -6,6 +6,7 @@ import { ToastProvider } from '../../src/context/ToastContext'
 import { DevRoleProvider } from '../../src/context/DevRoleContext'
 import { LeaveFilingPage } from '../../src/pages/leaves/LeaveFilingPage'
 import { ApprovalQueueScreen } from '../../src/pages/leaves/ApprovalQueueScreen'
+import { ExecutiveDashboard } from '../../src/pages/dashboard/ExecutiveDashboard'
 import type { Database } from '../../src/types/database.types'
 
 type Profile = Database['public']['Tables']['profiles']['Row']
@@ -119,6 +120,9 @@ function createQueryChain(table: string) {
       if (filters.key === 'higher_authority_user_id') {
         return { data: { value: '' }, error: null }
       }
+      if (filters.key === 'min_duty_staff') {
+        return { data: { value: '2' }, error: null }
+      }
       return {
         data: [
           { key: 'office_name', value: 'MHO Manolo Fortich' },
@@ -148,6 +152,7 @@ function createQueryChain(table: string) {
     order: () => chain,
     limit: () => chain,
     maybeSingle: () => resolveList(),
+    single: () => resolveList(),
     insert: () => ({
       select: async () => mockInsertResult,
     }),
@@ -347,5 +352,26 @@ describe('Client Bug Regression Suite (Routing, Holidays 404, Queue & DevRoleCon
     expect(screen.getByText(/In Stage 2/i)).toBeInTheDocument()
     expect(screen.getAllByText('Pedro Staff NoSup')).toHaveLength(1)
     expect(screen.queryByText('Approval Queue Clean')).toBeNull()
+  })
+
+  it('ExecutiveDashboard removes Staff Pool and Min Threshold tiles while keeping Duty Coverage & Peak Load functional', async () => {
+    mockAuthState = { user: { id: HEAD_ID }, profile: DIRECTORY[0], role: 'MHO_HEAD', status: 'approved', loading: false }
+    render(
+      <ToastProvider>
+        <DevRoleProvider>
+          <MemoryRouter>
+            <ExecutiveDashboard />
+          </MemoryRouter>
+        </DevRoleProvider>
+      </ToastProvider>
+    )
+
+    await waitFor(() => expect(screen.getByText('Duty Staff Coverage Monitor')).toBeInTheDocument())
+    expect(screen.getByText('On Leave Today')).toBeInTheDocument()
+    expect(screen.getByText('On Duty')).toBeInTheDocument()
+    expect(screen.getByText('Expected Peak-Period Leave Load')).toBeInTheDocument()
+    expect(screen.getByText('Staffing Satisfied')).toBeInTheDocument()
+    expect(screen.queryByText(/^Staff Pool$/i)).toBeNull()
+    expect(screen.queryByText(/^Min Threshold$/i)).toBeNull()
   })
 })
