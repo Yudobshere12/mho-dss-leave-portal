@@ -42,6 +42,7 @@ import { useSystemSettings } from '../../lib/systemSettings'
 import type { Database } from '../../types/database.types'
 
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
+type Profile = Database['public']['Tables']['profiles']['Row']
 
 export const ApprovalQueueScreen: React.FC = () => {
   const { currentUser, availableProfiles } = useDevRole()
@@ -52,13 +53,20 @@ export const ApprovalQueueScreen: React.FC = () => {
 
   const activeUserId = authUser?.id || currentUser.id
   const activeRole = authRole || currentUser.role
+  const [directoryProfiles, setDirectoryProfiles] = useState<Profile[]>([])
+
+  const effectiveProfiles = useMemo(
+    () => (directoryProfiles.length > 0 ? directoryProfiles : availableProfiles),
+    [directoryProfiles, availableProfiles]
+  )
+
   const {
     isActiveDelegate,
     isSupervisor,
     isHigherAuthority,
     canAccessApprovals,
     refreshAuthority,
-  } = useApprovalAuthority(activeUserId, activeRole, availableProfiles)
+  } = useApprovalAuthority(activeUserId, activeRole, effectiveProfiles)
 
   const [applications, setApplications] = useState<LeaveApplication[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(true)
@@ -76,19 +84,22 @@ export const ApprovalQueueScreen: React.FC = () => {
   const isFinalApprover =
     activeRole === 'MHO_HEAD' || isActiveDelegate || isHigherAuthority
 
-  const getBarangayName = (userId: string | null) => {
-    if (!userId) return null
-    const prof = availableProfiles.find((p) => p.id === userId)
-    if (!prof?.barangay_id) return null
-    return barangays.find((b) => b.id === prof.barangay_id)?.name || null
-  }
+  const getBarangayName = useCallback(
+    (userId: string | null) => {
+      if (!userId) return null
+      const prof = effectiveProfiles.find((p) => p.id === userId)
+      if (!prof?.barangay_id) return null
+      return barangays.find((b) => b.id === prof.barangay_id)?.name || null
+    },
+    [effectiveProfiles, barangays]
+  )
 
   const getSupervisorId = useCallback(
     (userId: string | null): string | null => {
       if (!userId) return null
-      return availableProfiles.find((p) => p.id === userId)?.supervisor_id ?? null
+      return effectiveProfiles.find((p) => p.id === userId)?.supervisor_id ?? null
     },
-    [availableProfiles]
+    [effectiveProfiles]
   )
 
   const fetchPendingQueue = useCallback(async () => {
@@ -96,16 +107,25 @@ export const ApprovalQueueScreen: React.FC = () => {
     setErrorMessage(null)
 
     try {
-      const { data, error } = await supabase
-        .from('leave_applications')
-        .select('*')
-        .in('status', ['SUBMITTED', 'PENDING', 'RECOMMENDED', 'NOT_RECOMMENDED'])
-        .order('created_at', { ascending: true })
+      const [appsResult, profilesResult] = await Promise.all([
+        supabase
+          .from('leave_applications')
+          .select('*')
+          .in('status', ['SUBMITTED', 'PENDING', 'RECOMMENDED', 'NOT_RECOMMENDED'])
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('profiles')
+          .select('*')
+          .order('full_name'),
+      ])
 
-      if (error) {
-        throw new Error(error.message)
+      if (appsResult.error) {
+        throw new Error(appsResult.error.message)
       }
-      setApplications(data || [])
+      if (!profilesResult.error && profilesResult.data) {
+        setDirectoryProfiles(profilesResult.data)
+      }
+      setApplications(appsResult.data || [])
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       setErrorMessage(msg)
@@ -118,10 +138,11 @@ export const ApprovalQueueScreen: React.FC = () => {
     fetchPendingQueue()
   }, [fetchPendingQueue])
 
-  // Split queue into Supervisor Recommendation (7.B) and Executive Decision (7.C / 7.D)
-  const { supervisorQueue, finalDecisionQueue } = useMemo(() => {
+  // Split queue into Supervisor Recommendation (7.B), Executive Decision (7.C / 7.D), and Stage 2 Monitoring
+  const { supervisorQueue, finalDecisionQueue, awaitingSupervisorQueue } = useMemo(() => {
     const supItems: LeaveApplication[] = []
     const execItems: LeaveApplication[] = []
+    const awaitingSupItems: LeaveApplication[] = []
 
     for (const app of applications) {
       // Nobody can act on their own leave application
@@ -130,7 +151,7 @@ export const ApprovalQueueScreen: React.FC = () => {
       const norm = normalizeLeaveStatus(app.status)
       const supId = getSupervisorId(app.user_id)
       const applicantRole = app.user_id
-        ? (availableProfiles.find((p) => p.id === app.user_id)?.role ?? null)
+        ? (effectiveProfiles.find((p) => p.id === app.user_id)?.role ?? null)
         : null
       const canDecide = canTakeFinalDecisionOnApplication({
         callerId: activeUserId,
@@ -144,13 +165,12 @@ export const ApprovalQueueScreen: React.FC = () => {
       if (norm === 'SUBMITTED') {
         if (supId === activeUserId) {
           supItems.push(app)
-        } else if (!supId && (activeRole === 'MHO_ADMIN' || activeRole === 'MHO_HEAD')) {
-          supItems.push(app)
-        }
-
-        // If employee has no assigned supervisor, authorized final approver can act directly
-        if (!supId && canDecide) {
+        } else if (!supId && canDecide) {
+          // No assigned Direct Supervisor: route straight to authorized final approver
           execItems.push(app)
+        } else if (supId && isFinalApprover) {
+          // Visible read-only Stage 2 tracker for MHO Head / Acting Head so filed staff leaves never appear missing
+          awaitingSupItems.push(app)
         }
       } else if (norm === 'RECOMMENDED' || norm === 'NOT_RECOMMENDED') {
         if (canDecide) {
@@ -159,14 +179,19 @@ export const ApprovalQueueScreen: React.FC = () => {
       }
     }
 
-    return { supervisorQueue: supItems, finalDecisionQueue: execItems }
+    return {
+      supervisorQueue: supItems,
+      finalDecisionQueue: execItems,
+      awaitingSupervisorQueue: awaitingSupItems,
+    }
   }, [
     applications,
     activeUserId,
     activeRole,
     isActiveDelegate,
     isHigherAuthority,
-    availableProfiles,
+    isFinalApprover,
+    effectiveProfiles,
     getSupervisorId,
   ])
 
@@ -271,11 +296,15 @@ export const ApprovalQueueScreen: React.FC = () => {
     )
   }
 
-  const renderCard = (app: LeaveApplication, mode: 'SUPERVISOR' | 'FINAL') => {
+  const renderCard = (app: LeaveApplication, mode: 'SUPERVISOR' | 'FINAL' | 'MONITOR_STAGE2') => {
     const brgy = getBarangayName(app.user_id)
     const norm = normalizeLeaveStatus(app.status)
     const supProf = app.recommended_by
-      ? availableProfiles.find((p) => p.id === app.recommended_by)
+      ? effectiveProfiles.find((p) => p.id === app.recommended_by)
+      : null
+    const assignedSupId = getSupervisorId(app.user_id)
+    const assignedSupName = assignedSupId
+      ? effectiveProfiles.find((p) => p.id === assignedSupId)?.full_name || 'Assigned Supervisor'
       : null
 
     return (
@@ -374,7 +403,12 @@ export const ApprovalQueueScreen: React.FC = () => {
             </button>
           </div>
 
-          {mode === 'SUPERVISOR' ? (
+          {mode === 'MONITOR_STAGE2' ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-2xs font-semibold text-amber-800">
+              <Clock className="h-3 w-3" />
+              Awaiting 7.B from {assignedSupName}
+            </span>
+          ) : mode === 'SUPERVISOR' ? (
             <button
               type="button"
               onClick={() => handleOpenDialog(app, 'RECOMMEND')}
@@ -459,7 +493,7 @@ export const ApprovalQueueScreen: React.FC = () => {
         </div>
       ) : errorMessage ? (
         <ErrorState message={errorMessage} onRetry={fetchPendingQueue} />
-      ) : supervisorQueue.length === 0 && finalDecisionQueue.length === 0 ? (
+      ) : supervisorQueue.length === 0 && finalDecisionQueue.length === 0 && awaitingSupervisorQueue.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-soft">
           <EmptyState
             title="Approval Queue Clean"
@@ -516,6 +550,28 @@ export const ApprovalQueueScreen: React.FC = () => {
                   {finalDecisionQueue.map((app) => renderCard(app, 'FINAL'))}
                 </div>
               )}
+            </section>
+          )}
+
+          {/* Read-only Stage 2 visibility for Final Approver when staff leaves are still with Direct Supervisor */}
+          {isFinalApprover && awaitingSupervisorQueue.length > 0 && (
+            <section className="rounded-2xl border border-amber-200/80 bg-amber-50/30 p-6 shadow-soft space-y-4">
+              <div className="flex items-center justify-between border-b border-amber-200/60 pb-3">
+                <div>
+                  <h2 className="type-section-title text-slate-900">
+                    In Stage 2 &bull; Awaiting Direct Supervisor Recommendation (Section 7.B)
+                  </h2>
+                  <p className="text-2xs text-slate-600">
+                    These submitted applications are currently with the applicant&apos;s assigned Direct Supervisor for Section 7.B endorsement before reaching final action.
+                  </p>
+                </div>
+                <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-2xs font-bold">
+                  {awaitingSupervisorQueue.length} in review
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {awaitingSupervisorQueue.map((app) => renderCard(app, 'MONITOR_STAGE2'))}
+              </div>
             </section>
           )}
         </div>
