@@ -159,7 +159,7 @@ export function useApprovalAuthority(
   const [pendingCount, setPendingCount] = useState(0)
 
   const refreshAuthority = useCallback(async () => {
-    if (!userId) {
+    if (!userId || !role) {
       setActiveDelegation(null)
       setIsSupervisor(false)
       setIsHigherAuthority(false)
@@ -230,6 +230,25 @@ export function useApprovalAuthority(
       for (const p of availableProfiles) {
         roleByEmployee.set(p.id, p.role ?? null)
         supervisorByEmployee.set(p.id, p.supervisor_id ?? null)
+      }
+
+      const missingProfileIds = Array.from(
+        new Set(
+          pendingApps
+            .map((app) => app.user_id)
+            .filter((uid): uid is string => typeof uid === 'string' && uid.length > 0)
+            .filter((uid) => !roleByEmployee.has(uid))
+        )
+      )
+      if (missingProfileIds.length > 0) {
+        const { data: fetchedProfiles } = await supabase
+          .from('profiles')
+          .select('id, role, supervisor_id')
+          .in('id', missingProfileIds)
+        for (const p of fetchedProfiles || []) {
+          roleByEmployee.set(p.id, p.role ?? null)
+          supervisorByEmployee.set(p.id, p.supervisor_id ?? null)
+        }
       }
 
       let actionable = 0

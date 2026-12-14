@@ -120,6 +120,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(currentSession?.user ?? null)
 
       if (currentSession?.user) {
+        setLoading(true)
         const userProfile = await fetchProfileForUser(currentSession.user.id)
         if (isMounted) {
           setProfile(userProfile)
