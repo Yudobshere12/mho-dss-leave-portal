@@ -127,10 +127,13 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
   const handleSubmitDraft = async () => {
     setActionBusy(true)
     try {
-      const { error } = await supabase.rpc('submit_draft_leave', {
+      const { data, error } = await supabase.rpc('submit_draft_leave', {
         p_leave_id: application.id,
       })
       if (error) throw new Error(error.message)
+      if (!data || normalizeLeaveStatus(data.status) !== 'SUBMITTED' || !data.control_number) {
+        throw new Error('Draft submission could not be confirmed in the SUBMITTED queue.')
+      }
       showToast({ type: 'success', message: MESSAGES.decisions.draftSubmitSuccess })
       onUpdated?.()
       onClose()

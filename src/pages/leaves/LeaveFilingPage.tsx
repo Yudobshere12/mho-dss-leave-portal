@@ -47,6 +47,7 @@ import { FieldErrorPopover } from '../../components/FieldPopover'
 import { parseDssFromRpc } from '../../lib/dssPresenter'
 import { FALLBACK_LEAVE_TYPES, type LeaveTypeRecord } from '../../lib/leaveTypes'
 import { useSystemSettings } from '../../lib/systemSettings'
+import { normalizeLeaveStatus } from '../../lib/leaveStatus'
 import { LeaveFilingSkeleton } from './LeaveFilingSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import type { Database, CommutationType, LeaveDetails } from '../../types/database.types'
@@ -82,7 +83,7 @@ interface FieldErrors {
 }
 
 export const LeaveFilingPage: React.FC = () => {
-  const { user, loading: authLoading } = useAuth()
+  const { user, role: authRole, loading: authLoading } = useAuth()
   const { currentUser, availableProfiles, isLoading: devRoleLoading } = useDevRole()
   const { showToast } = useToast()
   const { settings, isLoading: settingsLoading } = useSystemSettings()
@@ -148,14 +149,23 @@ export const LeaveFilingPage: React.FC = () => {
   const [isSyncingOffline, setIsSyncingOffline] = useState<boolean>(false)
   const [discardOfflineTarget, setDiscardOfflineTarget] = useState<QueuedOfflineLeave | null>(null)
 
-  const canFileSelf = ['STAFF', 'MHO_ADMIN', 'MHO_HEAD'].includes(currentUser.role)
-  const canFileOnBehalf = ['MHO_ADMIN', 'MHO_HEAD'].includes(currentUser.role)
+  const activeRole = authRole || currentUser.role
+  const canFileSelf = ['STAFF', 'MHO_ADMIN', 'MHO_HEAD'].includes(activeRole)
+  const canFileOnBehalf = activeRole === 'MHO_ADMIN'
+
+  const eligibleOnBehalfProfiles = useMemo(
+    () =>
+      availableProfiles.filter(
+        (p) => !p.id.startsWith('a0000000-') && isActiveEmployed(p) && p.status === 'approved'
+      ),
+    [availableProfiles]
+  )
 
   const defaultSelectedUserId = useMemo(() => {
-    if (availableProfiles.length === 0) return ''
-    const firstStaff = availableProfiles.find((p) => p.role === 'STAFF')
-    return (firstStaff || availableProfiles[0]).id
-  }, [availableProfiles])
+    if (eligibleOnBehalfProfiles.length === 0) return ''
+    const firstStaff = eligibleOnBehalfProfiles.find((p) => p.role === 'STAFF')
+    return (firstStaff || eligibleOnBehalfProfiles[0]).id
+  }, [eligibleOnBehalfProfiles])
 
   const effectiveSelectedUserId = selectedUserId || defaultSelectedUserId
 
@@ -195,7 +205,7 @@ export const LeaveFilingPage: React.FC = () => {
 
   const positionAtFiling = positionOverride !== null ? positionOverride : defaultPosition
 
-  // Load dynamic leave types + optional holidays table
+  // Load dynamic leave types and optional holiday dates from system_settings
   useEffect(() => {
     let isMounted = true
     async function loadFormReferenceData() {
@@ -217,23 +227,29 @@ export const LeaveFilingPage: React.FC = () => {
         }
       }
 
-      // Gracefully check if a holidays table exists in Supabase for working-day exclusion
       try {
-        const { data: holidayRows, error: holidayErr } = await (supabase as unknown as {
-          from: (table: string) => { select: (cols: string) => Promise<{ data: Array<{ date?: string }> | null; error: unknown }> }
-        })
-          .from('holidays')
-          .select('date')
+        const { data: holidayRow } = await supabase
+          .from('system_settings')
+          .select('value')
+          .eq('key', 'holidays')
+          .maybeSingle()
 
-        if (!holidayErr && Array.isArray(holidayRows) && isMounted) {
-          const dates = holidayRows
-            .map((h) => h.date)
-            .filter((d): d is string => typeof d === 'string' && d.length >= 10)
-            .map((d) => d.slice(0, 10))
-          setHolidayDates(dates)
+        if (holidayRow?.value && isMounted) {
+          let parsed: unknown = []
+          try {
+            parsed = JSON.parse(holidayRow.value)
+          } catch {
+            parsed = holidayRow.value.split(',').map((s) => s.trim())
+          }
+          if (Array.isArray(parsed)) {
+            const dates = parsed
+              .filter((d): d is string => typeof d === 'string' && d.trim().length >= 10)
+              .map((d) => d.trim().slice(0, 10))
+            setHolidayDates(dates)
+          }
         }
       } catch {
-        // Optional holidays table not provisioned; weekend-only calculation applies
+        // Optional holiday list not configured in system_settings
       }
     }
     loadFormReferenceData()
@@ -611,7 +627,7 @@ export const LeaveFilingPage: React.FC = () => {
         commutation,
         reason: reason.trim() || null,
         status: targetStatus,
-        created_by_admin_id: filingMode === 'ON_BEHALF' ? currentUser.id : null,
+        created_by_admin_id: filingMode === 'ON_BEHALF' ? user?.id || currentUser.id : null,
       }
 
       if (!isOnline) {
@@ -636,6 +652,22 @@ export const LeaveFilingPage: React.FC = () => {
         return
       }
 
+      if (targetStatus === 'SUBMITTED') {
+        const { data: routeRows, error: routeError } = await supabase.rpc(
+          'validate_leave_submission_routing',
+          { p_user_id: effectiveUserId }
+        )
+        if (routeError) {
+          throw new Error(routeError.message)
+        }
+        const routeCheck = Array.isArray(routeRows) ? routeRows[0] : routeRows
+        if (routeCheck && !routeCheck.ok) {
+          throw new Error(
+            routeCheck.message || 'No active reviewer or approver is configured to receive this application.'
+          )
+        }
+      }
+
       const { data, error } = await supabase.from('leave_applications').insert(payload).select()
 
       if (error) {
@@ -643,6 +675,16 @@ export const LeaveFilingPage: React.FC = () => {
       }
 
       const inserted = data?.[0] ?? null
+      if (!inserted?.id || (targetStatus === 'SUBMITTED' && !inserted.control_number)) {
+        throw new Error(
+          'Submission could not be verified by the server (missing leave record or control number).'
+        )
+      }
+      if (normalizeLeaveStatus(inserted.status) !== targetStatus) {
+        throw new Error(
+          `Leave was recorded with unexpected status "${inserted.status}" instead of "${targetStatus}".`
+        )
+      }
       setLastSubmittedApp(inserted)
       const controlNum = inserted?.control_number || `Leave-${inserted?.id}`
       showToast({
@@ -933,11 +975,15 @@ export const LeaveFilingPage: React.FC = () => {
                     }}
                     className={inputBaseClass}
                   >
-                    {availableProfiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {formatLastFirst(p.full_name)} ({p.position || p.role})
-                      </option>
-                    ))}
+                    {eligibleOnBehalfProfiles.length === 0 ? (
+                      <option value="">No active approved employees found</option>
+                    ) : (
+                      eligibleOnBehalfProfiles.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {formatLastFirst(p.full_name)} ({p.position || p.role})
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
               ) : (
@@ -1074,7 +1120,11 @@ export const LeaveFilingPage: React.FC = () => {
                   <span className="truncate">
                     {(() => {
                       const supId = effectiveApplicantProfile?.supervisor_id
-                      if (!supId) return 'MHO Head (Direct)'
+                      if (!supId) {
+                        return effectiveApplicantProfile?.role === 'MHO_HEAD'
+                          ? 'Next Higher Authority / Active OIC (Direct)'
+                          : 'MHO Head / Active OIC (Direct)'
+                      }
                       return availableProfiles.find((p) => p.id === supId)?.full_name || 'Assigned Supervisor'
                     })()}
                   </span>

@@ -372,7 +372,7 @@ export const ExecutiveDashboard: React.FC = () => {
                 >
                   {staffingCoverage.isUnderThreshold ? (
                     <>
-                      <AlertTriangle className="h-3 w-3 text-red-600" /> Under Min Threshold ({staffingCoverage.minThreshold})
+                      <AlertTriangle className="h-3 w-3 text-red-600" /> Below Recommended Staffing
                     </>
                   ) : (
                     <>
@@ -382,11 +382,7 @@ export const ExecutiveDashboard: React.FC = () => {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
-                  <span className="text-slate-500 font-semibold block text-2xs uppercase">Staff Pool</span>
-                  <span className="text-xl font-bold text-slate-900">{staffingCoverage.totalActiveStaff}</span>
-                </div>
+              <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
                   <span className="text-slate-500 font-semibold block text-2xs uppercase">On Leave Today</span>
                   <span className="text-xl font-bold text-amber-600">{staffingCoverage.onLeaveCount}</span>
@@ -400,10 +396,6 @@ export const ExecutiveDashboard: React.FC = () => {
                   >
                     {staffingCoverage.currentOnDuty}
                   </span>
-                </div>
-                <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
-                  <span className="text-slate-500 font-semibold block text-2xs uppercase">Min Threshold</span>
-                  <span className="text-xl font-bold text-teal-800">{staffingCoverage.minThreshold}</span>
                 </div>
               </div>
             </div>

@@ -91,12 +91,23 @@ const DevRoleContext = createContext<DevRoleContextType | undefined>(undefined)
 const LOCAL_STORAGE_KEY = 'mho_dss_dev_acting_user_id'
 
 export const DevRoleProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { profile: authProfile, loading: authLoading } = useAuth()
+  const { profile: authProfile, user: authUser, status: authStatus, loading: authLoading } = useAuth()
   const [availableProfiles, setAvailableProfiles] = useState<Profile[]>(FALLBACK_PROFILES)
+  const [isFetchingProfiles, setIsFetchingProfiles] = useState<boolean>(false)
   const [devSimulatedUser, setDevSimulatedUser] = useState<Profile | null>(null)
 
-  // Fetch real profiles and merge with leave_balances
+  const approvedUserId = authUser?.id || authProfile?.id
+  const effectiveStatus = authStatus || authProfile?.status
+  const canLoadDirectory = Boolean(approvedUserId) && effectiveStatus === 'approved'
+
+  // Fetch real profiles and merge with leave_balances only when authenticated & approved
   const fetchProfiles = useCallback(async () => {
+    if (!canLoadDirectory) {
+      setAvailableProfiles(FALLBACK_PROFILES)
+      return
+    }
+
+    setIsFetchingProfiles(true)
     try {
       const { data: profilesData, error: pe } = await supabase
         .from('profiles')
@@ -136,12 +147,14 @@ export const DevRoleProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setAvailableProfiles(merged)
     } catch (err) {
       console.warn('Failed to fetch real profiles in DevRoleContext:', err)
+    } finally {
+      setIsFetchingProfiles(false)
     }
-  }, [])
+  }, [canLoadDirectory])
 
   useEffect(() => {
     fetchProfiles()
-  }, [fetchProfiles])
+  }, [fetchProfiles, approvedUserId, effectiveStatus])
 
   // In development, check if developer manually chose a simulated user in localStorage
   useEffect(() => {
@@ -177,7 +190,7 @@ export const DevRoleProvider: React.FC<{ children: React.ReactNode }> = ({ child
         availableProfiles,
         setCurrentUser,
         refreshProfiles: fetchProfiles,
-        isLoading: authLoading,
+        isLoading: authLoading || isFetchingProfiles,
       }}
     >
       {children}
