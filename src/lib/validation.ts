@@ -47,6 +47,31 @@ export const userEditSchema = z.object({
   fullName: z.string().trim().min(1, MESSAGES.users.fullNameRequired),
 })
 
+export const CONTACT_NUMBER_REGEX = /^[0-9+() -]{7,20}$/
+export const PRC_LICENSE_REGEX = /^[A-Za-z0-9-]{4,30}$/
+
+export const myProfileSchema = z.object({
+  contactNumber: z
+    .string()
+    .trim()
+    .refine((val) => val === '' || CONTACT_NUMBER_REGEX.test(val), {
+      message: MESSAGES.profile.invalidContact,
+    }),
+  homeAddress: z
+    .string()
+    .trim()
+    .max(300, MESSAGES.profile.invalidAddress),
+})
+
+export const adminProfileExtraSchema = myProfileSchema.extend({
+  licenseNumber: z
+    .string()
+    .trim()
+    .refine((val) => val === '' || PRC_LICENSE_REGEX.test(val), {
+      message: MESSAGES.profile.invalidLicense,
+    }),
+})
+
 export const decisionRecommendSchema = z.object({
   reason: z.string().trim().min(1, MESSAGES.decisions.recReasonRequired),
 })
