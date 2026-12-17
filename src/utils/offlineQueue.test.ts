@@ -74,4 +74,35 @@ describe('offlineQueue utilities', () => {
     expect(res.failed).toHaveLength(1)
     expect(getOfflineLeaveQueue()).toHaveLength(1)
   })
+
+  it('strips unexpected PII fields before storing offline queue items in localStorage', () => {
+    const dirtyPayload = {
+      user_id: 'u-1',
+      leave_type: 'VL',
+      start_date: '2026-12-22',
+      end_date: '2026-12-22',
+      status: 'SUBMITTED',
+      contact_number: '09171234567',
+      home_address: 'Secret Street',
+      date_of_birth: '1990-01-01',
+      license_number: 'PRC-999',
+      monthly_salary: 50000,
+    } as unknown as Parameters<typeof enqueueOfflineLeave>[0]
+
+    const queued = enqueueOfflineLeave(dirtyPayload, {
+      employeeName: 'Nurse Test',
+      leaveType: 'VL',
+      startDate: '2026-12-22',
+      endDate: '2026-12-22',
+      workingDays: 1,
+    })
+
+    const stored = queued.payload as unknown as Record<string, unknown>
+    expect(stored.contact_number).toBeUndefined()
+    expect(stored.home_address).toBeUndefined()
+    expect(stored.date_of_birth).toBeUndefined()
+    expect(stored.license_number).toBeUndefined()
+    expect(stored.monthly_salary).toBeUndefined()
+    expect(stored.leave_type).toBe('VL')
+  })
 })
