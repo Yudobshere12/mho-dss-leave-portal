@@ -72,6 +72,7 @@ let mockAuthState: {
 const queriedTables: string[] = []
 const rpcCalls: Array<{ fn: string; args: unknown }> = []
 let mockRouteCheck = { ok: true, message: 'OK', routing_stage: 'FINAL_HEAD', reviewer_name: 'MHO Head' }
+let mockBlackoutPeriods: Array<Record<string, unknown>> = []
 let mockLeaveApps: Array<Record<string, unknown>> = []
 let mockInsertResult: { data: Array<Record<string, unknown>> | null; error: { message: string } | null } = {
   data: [
@@ -114,6 +115,9 @@ function createQueryChain(table: string) {
       }
     }
     if (table === 'leave_applications') return { data: mockLeaveApps, error: null }
+    if (table === 'peak_blackout_periods') return { data: mockBlackoutPeriods, error: null }
+    if (table === 'mho_events') return { data: [], error: null }
+    if (table === 'facilities') return { data: [], error: null }
     if (table === 'barangays') return { data: [], error: null }
     if (table === 'approval_delegations') return { data: [], error: null }
     if (table === 'system_settings') {
@@ -199,6 +203,7 @@ describe('Client Bug Regression Suite (Routing, Holidays 404, Queue & DevRoleCon
     queriedTables.length = 0
     rpcCalls.length = 0
     mockRouteCheck = { ok: true, message: 'OK', routing_stage: 'FINAL_HEAD', reviewer_name: 'MHO Head' }
+    mockBlackoutPeriods = []
     mockLeaveApps = []
     mockInsertResult = {
       data: [
@@ -373,5 +378,55 @@ describe('Client Bug Regression Suite (Routing, Holidays 404, Queue & DevRoleCon
     expect(screen.getByText('Staffing Satisfied')).toBeInTheDocument()
     expect(screen.queryByText(/^Staff Pool$/i)).toBeNull()
     expect(screen.queryByText(/^Min Threshold$/i)).toBeNull()
+  })
+
+  it('STAFF supervisor uses get_safe_personnel_directory RPC instead of direct profiles SELECT', async () => {
+    mockAuthState = { user: { id: SUP_ID }, profile: DIRECTORY[2], role: 'STAFF', status: 'approved', loading: false }
+    render(
+      <DevRoleProvider>
+        <div>Staff Supervisor View</div>
+      </DevRoleProvider>
+    )
+
+    await waitFor(() => expect(rpcCalls.some((c) => c.fn === 'get_safe_personnel_directory')).toBe(true))
+    expect(queriedTables.includes('profiles')).toBe(false)
+  })
+
+  it('LeaveFilingPage blocks hard_block blackout for non-exempt VL and allows exempt SL', async () => {
+    const day = futureMondayIso()
+    mockAuthState = { user: { id: STAFF_NOSUP_ID }, profile: DIRECTORY[4], role: 'STAFF', status: 'approved', loading: false }
+    mockBlackoutPeriods = [
+      {
+        id: 77,
+        name: 'Municipal Vaccination Blackout',
+        start_date: day,
+        end_date: day,
+        repeats_yearly: false,
+        mode: 'hard_block',
+        exempt_leave_types: ['SL', 'ML', 'CALAMITY'],
+        is_active: true,
+      },
+    ]
+
+    render(
+      <ToastProvider>
+        <DevRoleProvider>
+          <MemoryRouter>
+            <LeaveFilingPage />
+          </MemoryRouter>
+        </DevRoleProvider>
+      </ToastProvider>
+    )
+
+    fireEvent.change(await screen.findByLabelText(/6\.A Type of Leave/i), { target: { value: 'VL' } })
+    fireEvent.change(screen.getByLabelText(/Start Date \*/i), { target: { value: day } })
+    fireEvent.change(screen.getByLabelText(/End Date \*/i), { target: { value: day } })
+
+    expect(await screen.findByText(/Municipal Vaccination Blackout/i)).toBeInTheDocument()
+    expect(screen.getByText(/Filing is restricted during this peak period/i)).toBeInTheDocument()
+
+    // Switching to exempt SL shows exempt status cleanly
+    fireEvent.change(screen.getByLabelText(/6\.A Type of Leave/i), { target: { value: 'SL' } })
+    expect(await screen.findByText(/SL is exempt from this peak blackout period/i)).toBeInTheDocument()
   })
 })
