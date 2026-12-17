@@ -20,6 +20,7 @@ import { ErrorState } from '../../components/ErrorState'
 import { AuditLogsSkeleton } from './AuditLogsSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import { normalizeLeaveStatus } from '../../lib/leaveStatus'
+import { redactSensitiveRecord } from '../../utils/privacy'
 import type { Tables } from '../../types/database.types'
 
 type AuditLog = Tables<'audit_logs'>
@@ -85,6 +86,8 @@ export const AuditLogsScreen: React.FC = () => {
           const p = actorUuid ? profileMap.get(actorUuid) : null
           return {
             ...l,
+            old_values: redactSensitiveRecord(l.old_values as Record<string, unknown> | null) as AuditLog['old_values'],
+            new_values: redactSensitiveRecord(l.new_values as Record<string, unknown> | null) as AuditLog['new_values'],
             user_full_name: p ? p.full_name : actorUuid ? actorUuid.slice(0, 8) : 'System / Migration',
             user_role: p ? p.role : 'SYSTEM',
           }
