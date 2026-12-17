@@ -15,6 +15,7 @@ import { useToast } from '../../context/ToastContext'
 import { DEFAULT_SYSTEM_SETTINGS } from '../../lib/systemSettings'
 import { MESSAGES, getErrorMessage } from '../../lib/messages'
 import { delegationSchema, getZodFieldErrors } from '../../lib/validation'
+import { isActiveEmployed } from '../../utils/workforce'
 import { PageHeader } from '../../components/PageHeader'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
@@ -72,6 +73,15 @@ export const DelegationScreen: React.FC = () => {
   const [hrmoTitle, setHrmoTitle] = useState<string>(DEFAULT_SYSTEM_SETTINGS.hrmo_title)
   const [mhoName, setMhoName] = useState<string>(DEFAULT_SYSTEM_SETTINGS.mho_name)
   const [mhoTitle, setMhoTitle] = useState<string>(DEFAULT_SYSTEM_SETTINGS.mho_title)
+  const [licenseLeadDays, setLicenseLeadDays] = useState<string>(
+    DEFAULT_SYSTEM_SETTINGS.license_alert_lead_days.join(', ')
+  )
+  const [optRetireAge, setOptRetireAge] = useState<string>(
+    String(DEFAULT_SYSTEM_SETTINGS.optional_retirement_age)
+  )
+  const [mandRetireAge, setMandRetireAge] = useState<string>(
+    String(DEFAULT_SYSTEM_SETTINGS.mandatory_retirement_age)
+  )
 
   const loadData = useCallback(async () => {
     setIsLoading(true)
@@ -105,6 +115,16 @@ export const DelegationScreen: React.FC = () => {
           if (row.key === 'hrmo_title') setHrmoTitle(row.value)
           if (row.key === 'mho_name') setMhoName(row.value)
           if (row.key === 'mho_title') setMhoTitle(row.value)
+          if (row.key === 'license_alert_lead_days') {
+            try {
+              const arr = JSON.parse(row.value)
+              if (Array.isArray(arr)) setLicenseLeadDays(arr.join(', '))
+            } catch {
+              setLicenseLeadDays(row.value)
+            }
+          }
+          if (row.key === 'optional_retirement_age') setOptRetireAge(row.value || '60')
+          if (row.key === 'mandatory_retirement_age') setMandRetireAge(row.value || '65')
         }
       }
     } catch (err) {
@@ -128,7 +148,7 @@ export const DelegationScreen: React.FC = () => {
   )
 
   const eligibleDelegates = useMemo(
-    () => profiles.filter((p) => p.id !== mhoHeadProfile?.id && p.is_active),
+    () => profiles.filter((p) => p.id !== mhoHeadProfile?.id && isActiveEmployed(p)),
     [profiles, mhoHeadProfile]
   )
 
@@ -243,6 +263,26 @@ export const DelegationScreen: React.FC = () => {
         { key: 'hrmo_title', value: hrmoTitle.trim() || DEFAULT_SYSTEM_SETTINGS.hrmo_title, updated_at: now },
         { key: 'mho_name', value: mhoName.trim() || DEFAULT_SYSTEM_SETTINGS.mho_name, updated_at: now },
         { key: 'mho_title', value: mhoTitle.trim() || DEFAULT_SYSTEM_SETTINGS.mho_title, updated_at: now },
+        {
+          key: 'license_alert_lead_days',
+          value: JSON.stringify(
+            licenseLeadDays
+              .split(',')
+              .map((s) => parseInt(s.trim(), 10))
+              .filter((n) => Number.isFinite(n) && n > 0)
+          ),
+          updated_at: now,
+        },
+        {
+          key: 'optional_retirement_age',
+          value: String(Math.max(50, parseInt(optRetireAge, 10) || 60)),
+          updated_at: now,
+        },
+        {
+          key: 'mandatory_retirement_age',
+          value: String(Math.max(60, parseInt(mandRetireAge, 10) || 65)),
+          updated_at: now,
+        },
       ]
       const { error } = await supabase.from('system_settings').upsert(entries)
       if (error) throw new Error(error.message)
@@ -499,6 +539,49 @@ export const DelegationScreen: React.FC = () => {
                   type="text"
                   value={mhoTitle}
                   onChange={(e) => setMhoTitle(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1" htmlFor="leadDaysInput">
+                  PRC Alert Days
+                </label>
+                <input
+                  id="leadDaysInput"
+                  type="text"
+                  value={licenseLeadDays}
+                  onChange={(e) => setLicenseLeadDays(e.target.value)}
+                  placeholder="90, 60, 30"
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1" htmlFor="optRetireInput">
+                  Opt. Retire Age
+                </label>
+                <input
+                  id="optRetireInput"
+                  type="number"
+                  min={50}
+                  max={70}
+                  value={optRetireAge}
+                  onChange={(e) => setOptRetireAge(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1" htmlFor="mandRetireInput">
+                  Mand. Retire Age
+                </label>
+                <input
+                  id="mandRetireInput"
+                  type="number"
+                  min={60}
+                  max={75}
+                  value={mandRetireAge}
+                  onChange={(e) => setMandRetireAge(e.target.value)}
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
                 />
               </div>
