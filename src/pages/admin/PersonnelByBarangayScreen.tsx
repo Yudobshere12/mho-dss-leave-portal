@@ -27,6 +27,7 @@ import {
   EMPLOYMENT_STATUS_OPTIONS,
   type BarangayRecord,
 } from '../../lib/barangays'
+import { useFacilities } from '../../lib/facilities'
 import { MESSAGES, getErrorMessage } from '../../lib/messages'
 import { facilitySchema, getZodFieldErrors } from '../../lib/validation'
 import {
@@ -81,6 +82,8 @@ export const PersonnelByBarangayScreen: React.FC = () => {
   const isMhoAuthorized = activeRole === 'MHO_ADMIN' || activeRole === 'MHO_HEAD'
 
   const { barangays, isLoading: barangaysLoading, refreshBarangays } = useBarangays()
+  const { facilities } = useFacilities()
+  const facilityNameMap = useMemo(() => new Map(facilities.map((f) => [f.id, f.name])), [facilities])
 
   const [todayDate] = useState<Date>(() => new Date())
   const todayIso = useMemo(() => toIsoDate(todayDate), [todayDate])
@@ -764,6 +767,9 @@ export const PersonnelByBarangayScreen: React.FC = () => {
                             </td>
                             <td className="px-4 py-2.5 text-slate-700">
                               <div>{emp.position || '—'}</div>
+                              <div className="text-3xs text-slate-500">
+                                {emp.facility_id ? facilityNameMap.get(emp.facility_id) || 'Assigned Facility' : 'No facility assigned'}
+                              </div>
                               {lic.status !== 'not_applicable' && (
                                 <span
                                   className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-3xs font-semibold ${
