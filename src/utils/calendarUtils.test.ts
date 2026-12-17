@@ -4,6 +4,8 @@ import {
   parseDateString,
   getCalendarMonthGrid,
   isDateInRange,
+  findBlackoutOverlaps,
+  type BlackoutPeriodLike,
 } from './calendarUtils'
 
 describe('calendarUtils', () => {
@@ -41,5 +43,33 @@ describe('calendarUtils', () => {
     expect(isDateInRange('2026-11-22', '2026-11-18', '2026-11-22')).toBe(true)
     expect(isDateInRange('2026-11-17', '2026-11-18', '2026-11-22')).toBe(false)
     expect(isDateInRange('2026-11-23', '2026-11-18', '2026-11-22')).toBe(false)
+  })
+
+  it('detects blackout boundary overlaps, repeating annual windows, and exemptions', () => {
+    const periods: BlackoutPeriodLike[] = [
+      {
+        id: 1,
+        name: 'Year-End Immunization Drive',
+        start_date: '2025-12-15',
+        end_date: '2025-12-31',
+        repeats_yearly: true,
+        mode: 'hard_block',
+        exempt_leave_types: ['SL', 'ML', 'CALAMITY'],
+        is_active: true,
+      },
+    ]
+
+    // Outside boundary
+    expect(findBlackoutOverlaps('2026-12-10', '2026-12-14', 'VL', periods)).toHaveLength(0)
+
+    // Spanning boundary into blackout (VL is hard_blocked)
+    const spanVl = findBlackoutOverlaps('2026-12-12', '2026-12-15', 'VL', periods)
+    expect(spanVl).toHaveLength(1)
+    expect(spanVl[0]).toMatchObject({ mode: 'hard_block', isExempt: false })
+
+    // Exempt emergency/sick leave still matches but is marked exempt
+    const spanSl = findBlackoutOverlaps('2026-12-20', '2026-12-22', 'SL', periods)
+    expect(spanSl).toHaveLength(1)
+    expect(spanSl[0].isExempt).toBe(true)
   })
 })

@@ -7,6 +7,8 @@ import { exportToCsv } from '../../utils/csv'
 import { useDevRole } from '../../context/DevRoleContext'
 import { useAuth } from '../../context/AuthContext'
 import { isActionAllowed } from '../../lib/permissions'
+import { useFacilities } from '../../lib/facilities'
+import { useSystemSettings } from '../../lib/systemSettings'
 import { maskEmail } from '../../utils/privacy'
 import {
   getLicenseStatus,
@@ -23,10 +25,13 @@ import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 interface PersonnelRow {
   [key: string]: unknown
   id: string
+  employee_id?: string | null
   full_name: string
   email: string
   role: string
   position: string | null
+  facility_id?: string | null
+  barangay_id?: string | null
   employment_status: string
   staff_cadre: string
   separation_status: SeparationStatus
@@ -45,7 +50,7 @@ async function fetchPersonnel(): Promise<PersonnelRow[]> {
   const { data: profiles, error: pe } = await supabase
     .from('profiles')
     .select(
-      'id, full_name, email, role, position, barangay_id, employment_status, staff_cadre, separation_status, license_number, license_expiry_date, is_active, vacation_credits, sick_credits, emergency_credits'
+      'id, employee_id, full_name, email, role, position, facility_id, barangay_id, employment_status, staff_cadre, separation_status, license_number, license_expiry_date, is_active, vacation_credits, sick_credits, emergency_credits'
     )
     .order('full_name')
 
@@ -89,10 +94,13 @@ async function fetchPersonnel(): Promise<PersonnelRow[]> {
 
   return (profiles ?? []).map((p) => ({
     id: p.id,
+    employee_id: p.employee_id ?? null,
     full_name: p.full_name,
     email: p.email,
     role: p.role,
     position: p.position,
+    facility_id: p.facility_id ?? null,
+    barangay_id: p.barangay_id ?? null,
     employment_status: p.employment_status ?? 'Permanent',
     staff_cadre: p.staff_cadre ?? 'Other',
     separation_status: (p.separation_status as SeparationStatus) ?? 'Active',
@@ -142,10 +150,15 @@ export const PersonnelDirectoryScreen: React.FC = () => {
   const { currentUser } = useDevRole()
   const { role: authRole } = useAuth()
   const activeRole = authRole || currentUser.role
+  const { facilities } = useFacilities()
+  const { settings } = useSystemSettings()
+  const licenseWarningDays = Math.max(30, ...settings.license_alert_lead_days)
   const canManagePersonnel = isActionAllowed(activeRole, 'personnel:manage')
+  const canRevealSensitive = activeRole === 'MHO_ADMIN' || activeRole === 'MHO_HEAD'
 
   const [search, setSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState<string>('all')
+  const [facilityFilter, setFacilityFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [revealSensitive, setRevealSensitive] = useState<boolean>(false)
   const [todayIso] = useState<string>(() => new Date().toISOString().slice(0, 10))
@@ -167,30 +180,47 @@ export const PersonnelDirectoryScreen: React.FC = () => {
       p.email.toLowerCase().includes(search.toLowerCase()) ||
       (p.position ?? '').toLowerCase().includes(search.toLowerCase())
     const matchRole = roleFilter === 'all' || p.role === roleFilter
+    const matchFacility =
+      facilityFilter === 'all' ||
+      (facilityFilter === 'unassigned' ? !p.facility_id : p.facility_id === facilityFilter)
     const matchStatus =
       statusFilter === 'all' ||
       (statusFilter === 'active' && isActiveEmployed(p)) ||
       (statusFilter === 'inactive' && !isActiveEmployed(p)) ||
       (statusFilter === 'retired_terminated' && p.separation_status !== 'Active') ||
+      (statusFilter === 'expiring_soon' &&
+        getLicenseStatus(p.license_expiry_date, todayIso, licenseWarningDays).status === 'expiring_soon') ||
       (statusFilter === 'expired_license' &&
-        getLicenseStatus(p.license_expiry_date, todayIso).status === 'expired')
-    return matchSearch && matchRole && matchStatus
+        getLicenseStatus(p.license_expiry_date, todayIso, licenseWarningDays).status === 'expired')
+    return matchSearch && matchRole && matchFacility && matchStatus
+  })
+
+  const facilityNameMap = new Map(facilities.map((f) => [f.id, f.name]))
+  const unassignedFacilityCount = rows.filter((r) => isActiveEmployed(r) && !r.facility_id).length
+  const flaggedLicenses = rows.filter((r) => {
+    if (!isActiveEmployed(r)) return false
+    const st = getLicenseStatus(r.license_expiry_date, todayIso, licenseWarningDays).status
+    return st === 'expired' || st === 'expiring_soon'
   })
 
   const handleExportCsv = () => {
     if (filtered.length === 0) return
+    const unmaskedAllowed = canRevealSensitive && revealSensitive
     const rowsForExport = filtered.map((row) => ({
       ...row,
-      email: revealSensitive ? row.email : maskEmail(row.email),
+      email: unmaskedAllowed ? row.email : maskEmail(row.email),
+      facility_name: row.facility_id ? facilityNameMap.get(row.facility_id) || 'Assigned' : 'Unassigned',
     }))
     exportToCsv(
       `mho_personnel_directory_${todayIso}`,
       rowsForExport,
       [
+        { key: 'employee_id', label: 'Employee ID' },
         { key: 'full_name', label: 'Full Name' },
         { key: 'email', label: 'Email' },
         { key: 'role', label: 'Role' },
         { key: 'position', label: 'Position' },
+        { key: 'facility_name', label: 'Assigned Facility' },
         { key: 'employment_status', label: 'Employment Category' },
         { key: 'separation_status', label: 'Lifecycle Status' },
         { key: 'license_expiry_date', label: 'License Expiry' },
@@ -222,14 +252,16 @@ export const PersonnelDirectoryScreen: React.FC = () => {
               <RotateCcw className="h-3.5 w-3.5" />
               Refresh
             </button>
-            <button
-              type="button"
-              onClick={() => setRevealSensitive((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
-            >
-              {revealSensitive ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              {revealSensitive ? 'Mask PII (RA 10173)' : 'Reveal PII'}
-            </button>
+            {canRevealSensitive && (
+              <button
+                type="button"
+                onClick={() => setRevealSensitive((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
+              >
+                {revealSensitive ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                {revealSensitive ? 'Mask PII (RA 10173)' : 'Reveal PII'}
+              </button>
+            )}
             <button
               onClick={handleExportCsv}
               disabled={filtered.length === 0}
@@ -273,6 +305,20 @@ export const PersonnelDirectoryScreen: React.FC = () => {
           <option value="STAFF">Staff</option>
         </select>
         <select
+          value={facilityFilter}
+          onChange={(e) => setFacilityFilter(e.target.value)}
+          aria-label="Filter by facility"
+          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700"
+        >
+          <option value="all">All Facilities</option>
+          <option value="unassigned">Unassigned Facility ({unassignedFacilityCount})</option>
+          {facilities.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+        <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 focus:border-teal-700 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-teal-700/20"
@@ -281,9 +327,40 @@ export const PersonnelDirectoryScreen: React.FC = () => {
           <option value="active">Active Only</option>
           <option value="inactive">Inactive Only</option>
           <option value="retired_terminated">Retired / Terminated / Resigned</option>
+          <option value="expiring_soon">Expiring License ({licenseWarningDays}d window)</option>
           <option value="expired_license">Expired License</option>
         </select>
       </div>
+
+      {canRevealSensitive && flaggedLicenses.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-amber-950">
+              PRC License Renewal Watchlist ({flaggedLicenses.length})
+            </span>
+            <span className="text-2xs text-amber-800">
+              Alert thresholds: {settings.license_alert_lead_days.join(' / ')} days
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {flaggedLicenses.map((emp) => {
+              const lic = getLicenseStatus(emp.license_expiry_date, todayIso, licenseWarningDays)
+              return (
+                <span
+                  key={emp.id}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-2xs font-semibold ${
+                    lic.status === 'expired'
+                      ? 'bg-red-100 text-red-900 border-red-200'
+                      : 'bg-white text-amber-900 border-amber-300'
+                  }`}
+                >
+                  {emp.full_name}: {lic.label}
+                </span>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Table */}
       <div className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
@@ -328,14 +405,14 @@ export const PersonnelDirectoryScreen: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {filtered.map((p) => {
-                  const lic = getLicenseStatus(p.license_expiry_date, todayIso)
+                  const lic = getLicenseStatus(p.license_expiry_date, todayIso, licenseWarningDays)
                   const plantilla = isPlantillaStatus(p.employment_status)
                   return (
                   <tr key={p.id} className="hover:bg-slate-50/50">
                     <td className="px-4 py-2.5">
                       <div className="font-semibold text-slate-900">{p.full_name}</div>
                       <div className="text-slate-400 text-2xs">
-                        {revealSensitive ? p.email : maskEmail(p.email)}
+                        {canRevealSensitive && revealSensitive ? p.email : maskEmail(p.email)}
                       </div>
                     </td>
                     <td className="px-4 py-2.5">
@@ -349,6 +426,9 @@ export const PersonnelDirectoryScreen: React.FC = () => {
                     </td>
                     <td className="px-4 py-2.5 text-slate-600 text-2xs space-y-0.5">
                       <div>{p.position || '—'}</div>
+                      <div className="text-3xs text-slate-500">
+                        {p.facility_id ? facilityNameMap.get(p.facility_id) || 'Assigned Facility' : 'No facility assigned'}
+                      </div>
                       <div className="flex flex-wrap gap-1">
                         <span
                           className={`inline-block rounded px-1.5 py-0.5 text-3xs font-semibold ${

@@ -92,6 +92,7 @@ export function isActiveEmployed(profile: Pick<Profile, 'is_active' | 'separatio
 }
 
 export const LICENSE_WARNING_WINDOW_DAYS = 30
+export const DEFAULT_LICENSE_LEAD_DAYS = [90, 60, 30]
 
 /** Evaluate professional license expiration against todayIso (YYYY-MM-DD). */
 export function getLicenseStatus(
@@ -134,6 +135,199 @@ export function getLicenseStatus(
     daysRemaining,
     restrictDeployment: false,
   }
+}
+
+/** Return the tightest crossed lead-time threshold (or 0 if expired) matching SQL logic. */
+export function getTriggeredLicenseThreshold(
+  expiryDate: string | null | undefined,
+  todayIso: string,
+  leadDays: number[] = DEFAULT_LICENSE_LEAD_DAYS
+): number | null {
+  const check = getLicenseStatus(expiryDate, todayIso, Math.max(0, ...leadDays))
+  if (check.daysRemaining === null) return null
+  if (check.daysRemaining < 0) return 0
+  const crossed = leadDays
+    .filter((d) => d > 0 && check.daysRemaining! <= d)
+    .sort((a, b) => a - b)
+  return crossed.length > 0 ? crossed[0] : null
+}
+
+/** Compute exact completed age in years on refDate (YYYY-MM-DD), handling Feb 29 birthdays cleanly. */
+export function calculateAgeOnDate(
+  dateOfBirth: string | null | undefined,
+  refDateIso: string
+): number | null {
+  if (!dateOfBirth || !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) return null
+  if (!refDateIso || !/^\d{4}-\d{2}-\d{2}$/.test(refDateIso)) return null
+  const [by, bm, bd] = dateOfBirth.split('-').map(Number)
+  const [ry, rm, rd] = refDateIso.slice(0, 10).split('-').map(Number)
+  if (ry < by || (ry === by && (rm < bm || (rm === bm && rd < bd)))) return null
+
+  let age = ry - by
+  if (rm < bm || (rm === bm && rd < bd)) {
+    age -= 1
+  }
+  return age
+}
+
+export interface RetirementEvaluation {
+  age: number | null
+  status: 'unknown' | 'below_retirement' | 'optional_eligible' | 'extended_until_65' | 'mandatory_due'
+  label: string
+}
+
+/** Evaluate optional (default 60) vs mandatory (default 65) retirement eligibility. */
+export function evaluateRetirementEligibility(
+  dateOfBirth: string | null | undefined,
+  todayIso: string,
+  optionalAge = 60,
+  mandatoryAge = 65,
+  extendedUntil65 = false
+): RetirementEvaluation {
+  const age = calculateAgeOnDate(dateOfBirth, todayIso)
+  if (age === null) {
+    return { age: null, status: 'unknown', label: 'DOB Not Recorded' }
+  }
+  if (age >= mandatoryAge) {
+    return {
+      age,
+      status: 'mandatory_due',
+      label: `Age ${age} — Mandatory Retirement (${mandatoryAge}+)`,
+    }
+  }
+  if (age >= optionalAge) {
+    if (extendedUntil65) {
+      return {
+        age,
+        status: 'extended_until_65',
+        label: `Age ${age} — Extended until ${mandatoryAge}`,
+      }
+    }
+    return {
+      age,
+      status: 'optional_eligible',
+      label: `Age ${age} — Eligible for Optional Retirement (${optionalAge}+)`,
+    }
+  }
+  return { age, status: 'below_retirement', label: `Age ${age}` }
+}
+
+export interface HeadcountProjectionInput {
+  applicantId: string
+  startDate: string
+  endDate: string
+  excludeLeaveId?: number | null
+  profiles: Profile[]
+  approvedLeaves: Array<{
+    id: number
+    user_id: string | null
+    start_date: string
+    end_date: string
+    status: string
+  }>
+  facilityMinStaff?: number
+  roleQuotas?: Record<string, number>
+}
+
+export interface LocalHeadcountRow {
+  duty_date: string
+  staff_cadre: string
+  active_total: number
+  already_on_leave: number
+  applicant_counts_against: number
+  remaining_if_approved: number
+  min_required: number
+  is_critical: boolean
+}
+
+/** Deterministic daily facility/role headcount calculation matching SQL get_facility_staffing_projection. */
+export function computeLocalFacilityProjection(input: HeadcountProjectionInput): LocalHeadcountRow[] {
+  const {
+    applicantId,
+    startDate,
+    endDate,
+    excludeLeaveId = null,
+    profiles,
+    approvedLeaves,
+    facilityMinStaff = 2,
+    roleQuotas = {},
+  } = input
+
+  if (!startDate || !endDate || endDate < startDate) return []
+  const applicant = profiles.find((p) => p.id === applicantId)
+  const facId = applicant?.facility_id ?? null
+
+  const cohort = profiles.filter((p) => {
+    if (!isActiveEmployed(p) || p.status !== 'approved') return false
+    return facId ? p.facility_id === facId : p.role === 'STAFF'
+  })
+
+  const cadres = Array.from(
+    new Set([
+      ...Object.keys(roleQuotas),
+      ...cohort.map((p) => inferStaffCadre(p.position, p.staff_cadre)),
+    ])
+  ).sort()
+
+  const rows: LocalHeadcountRow[] = []
+  const cur = new Date(`${startDate}T00:00:00Z`)
+  const end = new Date(`${endDate}T00:00:00Z`)
+
+  while (cur <= end) {
+    const dayIso = cur.toISOString().slice(0, 10)
+    const activeOnLeaveIds = new Set(
+      approvedLeaves
+        .filter(
+          (la) =>
+            la.status === 'APPROVED' &&
+            la.user_id !== null &&
+            la.user_id !== applicantId &&
+            (excludeLeaveId === null || la.id !== excludeLeaveId) &&
+            la.start_date <= dayIso &&
+            la.end_date >= dayIso &&
+            cohort.some((c) => c.id === la.user_id)
+        )
+        .map((la) => la.user_id as string)
+    )
+
+    const applicantInCohort = cohort.some((c) => c.id === applicantId) ? 1 : 0
+    const allRemaining = Math.max(0, cohort.length - activeOnLeaveIds.size - applicantInCohort)
+    rows.push({
+      duty_date: dayIso,
+      staff_cadre: 'ALL',
+      active_total: cohort.length,
+      already_on_leave: activeOnLeaveIds.size,
+      applicant_counts_against: applicantInCohort,
+      remaining_if_approved: allRemaining,
+      min_required: facilityMinStaff,
+      is_critical: cohort.length > 0 && allRemaining < facilityMinStaff,
+    })
+
+    for (const cadre of cadres) {
+      const cadreCohort = cohort.filter((p) => inferStaffCadre(p.position, p.staff_cadre) === cadre)
+      const cadreOnLeave = cadreCohort.filter((p) => activeOnLeaveIds.has(p.id)).length
+      const appInCadre =
+        applicant && applicantInCohort === 1 && inferStaffCadre(applicant.position, applicant.staff_cadre) === cadre
+          ? 1
+          : 0
+      const cadreMin = roleQuotas[cadre] ?? 0
+      const cadreRemaining = Math.max(0, cadreCohort.length - cadreOnLeave - appInCadre)
+      rows.push({
+        duty_date: dayIso,
+        staff_cadre: cadre,
+        active_total: cadreCohort.length,
+        already_on_leave: cadreOnLeave,
+        applicant_counts_against: appInCadre,
+        remaining_if_approved: cadreRemaining,
+        min_required: cadreMin,
+        is_critical: cadreMin > 0 && cadreCohort.length > 0 && cadreRemaining < cadreMin,
+      })
+    }
+
+    cur.setUTCDate(cur.getUTCDate() + 1)
+  }
+
+  return rows
 }
 
 /** Initialize zeroed counts for all cadres. */

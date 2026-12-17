@@ -91,16 +91,18 @@ const DevRoleContext = createContext<DevRoleContextType | undefined>(undefined)
 const LOCAL_STORAGE_KEY = 'mho_dss_dev_acting_user_id'
 
 export const DevRoleProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { profile: authProfile, user: authUser, status: authStatus, loading: authLoading } = useAuth()
+  const { profile: authProfile, user: authUser, role: authRole, status: authStatus, loading: authLoading } = useAuth()
   const [availableProfiles, setAvailableProfiles] = useState<Profile[]>(FALLBACK_PROFILES)
   const [isFetchingProfiles, setIsFetchingProfiles] = useState<boolean>(false)
   const [devSimulatedUser, setDevSimulatedUser] = useState<Profile | null>(null)
 
   const approvedUserId = authUser?.id || authProfile?.id
   const effectiveStatus = authStatus || authProfile?.status
+  const effectiveRole = authRole || authProfile?.role
   const canLoadDirectory = Boolean(approvedUserId) && effectiveStatus === 'approved'
+  const isMhoManagement = effectiveRole === 'MHO_ADMIN' || effectiveRole === 'MHO_HEAD'
 
-  // Fetch real profiles and merge with leave_balances only when authenticated & approved
+  // Fetch profiles (full rows only for MHO_ADMIN / MHO_HEAD; masked safe directory for STAFF/supervisors/OIC)
   const fetchProfiles = useCallback(async () => {
     if (!canLoadDirectory) {
       setAvailableProfiles(FALLBACK_PROFILES)
@@ -109,14 +111,54 @@ export const DevRoleProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setIsFetchingProfiles(true)
     try {
-      const { data: profilesData, error: pe } = await supabase
-        .from('profiles')
-        .select('*')
-        .order('full_name')
+      let profilesData: Profile[] = []
+      if (isMhoManagement) {
+        const { data, error: pe } = await supabase
+          .from('profiles')
+          .select('*')
+          .order('full_name')
+        if (pe || !data || data.length === 0) return
+        profilesData = data
+      } else {
+        const { data: safeRows, error: se } = await supabase.rpc('get_safe_personnel_directory')
+        if (!se && Array.isArray(safeRows) && safeRows.length > 0) {
+          profilesData = safeRows.map((row) => {
+            if (authProfile && row.id === authProfile.id) {
+              return authProfile
+            }
+            return {
+              id: row.id,
+              employee_id: row.employee_id,
+              full_name: row.full_name,
+              email: row.email_masked ?? '',
+              role: row.role,
+              status: row.status,
+              position: row.position,
+              staff_cadre: (row.staff_cadre as Profile['staff_cadre']) ?? 'Other',
+              employment_status: row.employment_status ?? 'Permanent',
+              facility_id: row.facility_id,
+              barangay_id: row.barangay_id,
+              supervisor_id: row.supervisor_id,
+              separation_status: (row.separation_status as Profile['separation_status']) ?? 'Active',
+              is_active: row.is_active,
+              contact_number: row.contact_number_masked,
+              license_number: null,
+              license_expiry_date: row.license_expiry_date,
+              vacation_credits: 0,
+              sick_credits: 0,
+              emergency_credits: 0,
+              created_at: authProfile?.created_at ?? new Date().toISOString(),
+              updated_at: authProfile?.updated_at ?? new Date().toISOString(),
+            }
+          })
+        } else if (authProfile) {
+          profilesData = [authProfile]
+        }
+      }
 
-      if (pe || !profilesData || profilesData.length === 0) return
+      if (profilesData.length === 0) return
 
-      // Fetch leave balances for real credits
+      // Fetch leave balances (RLS scopes STAFF to own row)
       const { data: balanceData } = await supabase
         .from('leave_balances')
         .select('user_id, vacation_credits, sick_credits, emergency_credits')
@@ -150,7 +192,7 @@ export const DevRoleProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } finally {
       setIsFetchingProfiles(false)
     }
-  }, [canLoadDirectory])
+  }, [canLoadDirectory, isMhoManagement, authProfile])
 
   useEffect(() => {
     fetchProfiles()

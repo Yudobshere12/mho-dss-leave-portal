@@ -12,6 +12,7 @@ import {
   LogOut,
   X,
   Shield,
+  UserCircle,
 } from 'lucide-react'
 import { useDevRole } from '../context/DevRoleContext'
 import { useAuth } from '../context/AuthContext'
@@ -197,6 +198,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
           label: 'Dashboard',
           to: '/dashboard',
           icon: LayoutDashboard,
+        },
+        {
+          label: 'My Profile',
+          to: '/profile',
+          icon: UserCircle,
         },
         {
           label: 'File Leave',

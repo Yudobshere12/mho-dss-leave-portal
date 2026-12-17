@@ -14,6 +14,7 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
 
 export type AppRoute =
   | '/dashboard'
+  | '/profile'
   | '/leaves/apply'
   | '/admin/leaves/file'
   | '/approvals'
@@ -41,12 +42,13 @@ export interface RolePermissions {
 
 export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   STAFF: {
-    routes: ['/dashboard', '/leaves/apply'],
+    routes: ['/dashboard', '/profile', '/leaves/apply'],
     actions: ['leave:file_self'],
   },
   MHO_ADMIN: {
     routes: [
       '/dashboard',
+      '/profile',
       '/leaves/apply',
       '/admin/leaves/file',
       '/admin/leaves',
@@ -68,6 +70,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   MHO_HEAD: {
     routes: [
       '/dashboard',
+      '/profile',
       '/leaves/apply',
       '/approvals',
       '/admin/leaves',

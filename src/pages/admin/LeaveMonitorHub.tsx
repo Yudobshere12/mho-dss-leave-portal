@@ -30,7 +30,7 @@ import {
   getLeaveStatusLabel,
   getLeaveStatusBadgeClass,
 } from '../../lib/leaveStatus'
-import { toDateString } from '../../utils/calendarUtils'
+import { toDateString, type BlackoutPeriodLike } from '../../utils/calendarUtils'
 import type { Database } from '../../types/database.types'
 
 type LeaveApplication = Database['public']['Tables']['leave_applications']['Row']
@@ -50,6 +50,7 @@ export const LeaveMonitorHub: React.FC = () => {
 
   const [records, setRecords] = useState<LeaveApplication[]>([])
   const [leaveTypes, setLeaveTypes] = useState<LeaveTypeRecord[]>(FALLBACK_LEAVE_TYPES)
+  const [blackoutPeriods, setBlackoutPeriods] = useState<BlackoutPeriodLike[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const showSkeleton = useSkeletonDelayedLoading(isLoading)
@@ -101,6 +102,13 @@ export const LeaveMonitorHub: React.FC = () => {
 
         if (!error && data && data.length > 0 && isMounted) {
           setLeaveTypes(data as LeaveTypeRecord[])
+        }
+        const { data: blkData } = await supabase
+          .from('peak_blackout_periods')
+          .select('id, name, start_date, end_date, repeats_yearly, mode, exempt_leave_types, is_active')
+          .eq('is_active', true)
+        if (Array.isArray(blkData) && isMounted) {
+          setBlackoutPeriods(blkData as BlackoutPeriodLike[])
         }
       } catch (e) {
         console.warn('Using fallback leave types in monitor:', e)
@@ -287,6 +295,7 @@ export const LeaveMonitorHub: React.FC = () => {
           applications={calendarRecords}
           leaveTypes={leaveTypes}
           minDutyStaffThreshold={settings.min_duty_staff || 2}
+          blackoutPeriods={blackoutPeriods}
           onViewApplication={(app) => setViewDetailsApp(app)}
           isLoading={isCalendarLoading}
         />

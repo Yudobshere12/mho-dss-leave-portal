@@ -21,6 +21,7 @@ import { isActionAllowed, isRouteAllowed } from '../../lib/permissions'
 import { getErrorMessage } from '../../lib/messages'
 import { DEFAULT_SYSTEM_SETTINGS } from '../../lib/systemSettings'
 import { useBarangays } from '../../lib/barangays'
+import { useFacilities } from '../../lib/facilities'
 import { supabase } from '../../lib/supabase'
 import { exportToCsv } from '../../utils/csv'
 import { PageHeader } from '../../components/PageHeader'
@@ -28,6 +29,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { ErrorState } from '../../components/ErrorState'
 import { LeaveTypeBadge } from '../../components/LeaveTypeBadge'
 import { CSForm6DetailModal } from '../../components/CSForm6DetailModal'
+import { EventCalendarPanel } from '../../components/EventCalendarPanel'
 import { ExecutiveDashboardSkeleton } from './ExecutiveDashboardSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import { getLeaveTypeTheme } from '../../lib/leaveTypes'
@@ -50,7 +52,27 @@ export const ExecutiveDashboard: React.FC = () => {
   const { showToast } = useToast()
   const { settings } = useSystemSettings()
   const { barangays } = useBarangays()
+  const { facilities } = useFacilities()
   const activeRole = authRole || currentUser.role
+  const [mhoEvents, setMhoEvents] = useState<Database['public']['Tables']['mho_events']['Row'][]>([])
+  const [blackoutPeriods, setBlackoutPeriods] = useState<Database['public']['Tables']['peak_blackout_periods']['Row'][]>([])
+
+  const loadEventsAndBlackouts = useCallback(async () => {
+    try {
+      const [evRes, blkRes] = await Promise.all([
+        supabase.from('mho_events').select('*').order('event_date', { ascending: true }),
+        supabase.from('peak_blackout_periods').select('*').eq('is_active', true).order('start_date', { ascending: true }),
+      ])
+      if (!evRes.error && Array.isArray(evRes.data)) setMhoEvents(evRes.data)
+      if (!blkRes.error && Array.isArray(blkRes.data)) setBlackoutPeriods(blkRes.data)
+    } catch {
+      // Ignore in test mocks without these tables
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadEventsAndBlackouts()
+  }, [loadEventsAndBlackouts])
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -136,6 +158,42 @@ export const ExecutiveDashboard: React.FC = () => {
     if (!brgyId) return 'Unassigned / Central Office'
     return barangays.find((b) => b.id === brgyId)?.name || 'Assigned Station'
   }, [effectiveProfile.barangay_id, barangays])
+
+  const assignedFacilityLabel = useMemo(() => {
+    const facId = effectiveProfile.facility_id
+    if (!facId) return 'Unassigned'
+    return facilities.find((f) => f.id === facId)?.name || 'Assigned Facility'
+  }, [effectiveProfile.facility_id, facilities])
+
+  const facilityBreakdown = useMemo(() => {
+    if (!canViewAggregate) return []
+    const activeAll = availableProfiles.filter((p) => isActiveEmployed(p))
+    const todayOnLeaveSet = new Set(
+      applications
+        .filter(
+          (a) =>
+            normalizeLeaveStatus(a.status) === 'APPROVED' &&
+            a.user_id !== null &&
+            a.start_date <= todayStr &&
+            a.end_date >= todayStr
+        )
+        .map((a) => a.user_id as string)
+    )
+    const rows = facilities.map((fac) => {
+      const assigned = activeAll.filter((p) => p.facility_id === fac.id)
+      const onLeave = assigned.filter((p) => todayOnLeaveSet.has(p.id)).length
+      const onDuty = Math.max(0, assigned.length - onLeave)
+      return {
+        id: fac.id,
+        name: fac.name,
+        assignedCount: assigned.length,
+        onDuty,
+        minDuty: fac.min_duty_staff,
+        isLow: assigned.length > 0 && onDuty < fac.min_duty_staff,
+      }
+    })
+    return rows
+  }, [canViewAggregate, availableProfiles, applications, facilities, todayStr])
 
   // Balance Summary & Metrics follow below
   const stats = useMemo(() => {
@@ -270,6 +328,10 @@ export const ExecutiveDashboard: React.FC = () => {
               <span>Available authorized leave credits</span>
               <span>&bull;</span>
               <span>
+                Facility: <strong className="text-slate-700">{assignedFacilityLabel}</strong>
+              </span>
+              <span>&bull;</span>
+              <span>
                 Station: <strong className="text-slate-700">{assignedBarangayLabel}</strong>
               </span>
             </div>
@@ -398,6 +460,31 @@ export const ExecutiveDashboard: React.FC = () => {
                   </span>
                 </div>
               </div>
+
+              {facilityBreakdown.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-1">
+                  {facilityBreakdown.map((fac) => (
+                    <div
+                      key={fac.id}
+                      className={`rounded-lg border p-2.5 text-2xs ${
+                        fac.isLow
+                          ? 'border-red-200 bg-red-50/70'
+                          : 'border-slate-200 bg-slate-50/80'
+                      }`}
+                    >
+                      <div className="font-bold text-slate-800 truncate" title={fac.name}>
+                        {fac.name}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-3xs text-slate-600">
+                        <span>
+                          On duty: <strong className="text-slate-900">{fac.onDuty}</strong> / {fac.assignedCount}
+                        </span>
+                        <span className="text-slate-400">Min {fac.minDuty}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -471,6 +558,15 @@ export const ExecutiveDashboard: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* Monthly MHO Event Calendar & Peak / Blackout Highlights (All Approved Users) */}
+          <EventCalendarPanel
+            events={mhoEvents}
+            blackoutPeriods={blackoutPeriods}
+            canManage={canViewAggregate}
+            userId={effectiveProfile.id}
+            onRefresh={loadEventsAndBlackouts}
+          />
 
           {/* Middle Row: Distribution & Upcoming */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

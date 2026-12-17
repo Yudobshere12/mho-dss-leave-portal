@@ -19,14 +19,23 @@ import { useDevRole } from '../../context/DevRoleContext'
 import { useToast } from '../../context/ToastContext'
 import { supabase } from '../../lib/supabase'
 import { useBarangays, isValidUuid, EMPLOYMENT_STATUS_OPTIONS } from '../../lib/barangays'
+import { useFacilities } from '../../lib/facilities'
+import { useSystemSettings } from '../../lib/systemSettings'
 import { MESSAGES, getErrorMessage } from '../../lib/messages'
-import { userEditSchema, getZodFieldErrors } from '../../lib/validation'
+import {
+  userEditSchema,
+  adminProfileExtraSchema,
+  getZodFieldErrors,
+} from '../../lib/validation'
 import {
   STAFF_CADRE_OPTIONS,
   SEPARATION_STATUS_OPTIONS,
   LICENSE_TYPE_OPTIONS,
+  evaluateRetirementEligibility,
+  getLicenseStatus,
   inferStaffCadre,
   hasPaidLeaveEntitlement,
+  isActiveEmployed,
 } from '../../utils/workforce'
 import { PageHeader } from '../../components/PageHeader'
 import { EmptyState } from '../../components/EmptyState'
@@ -53,6 +62,8 @@ export const UserManagementScreen: React.FC = () => {
   const { currentUser, refreshProfiles: refreshAvailableProfiles } = useDevRole()
   const { showToast } = useToast()
   const { barangays } = useBarangays()
+  const { facilities } = useFacilities()
+  const { settings } = useSystemSettings()
 
   // Component-level Guard: MHO_ADMIN only
   const activeRole = authRole || currentUser.role
@@ -86,6 +97,7 @@ export const UserManagementScreen: React.FC = () => {
   const [role, setRole] = useState<UserRole>('STAFF')
   const [status, setStatus] = useState<UserStatus>('approved')
   const [position, setPosition] = useState('')
+  const [facilityId, setFacilityId] = useState('')
   const [barangayId, setBarangayId] = useState('')
   const [supervisorId, setSupervisorId] = useState('')
   const [employmentStatus, setEmploymentStatus] = useState('Permanent')
@@ -97,6 +109,8 @@ export const UserManagementScreen: React.FC = () => {
   const [licenseType, setLicenseType] = useState('')
   const [licenseExpiryDate, setLicenseExpiryDate] = useState('')
   const [contactNumber, setContactNumber] = useState('')
+  const [homeAddress, setHomeAddress] = useState('')
+  const [dateOfBirth, setDateOfBirth] = useState('')
   const [monthlySalary, setMonthlySalary] = useState<number | ''>('')
   const [vacationCredits, setVacationCredits] = useState<number>(15.0)
   const [sickCredits, setSickCredits] = useState<number>(15.0)
@@ -220,6 +234,7 @@ export const UserManagementScreen: React.FC = () => {
     setRole(p.role)
     setStatus(p.status)
     setPosition(p.position || '')
+    setFacilityId(p.facility_id || '')
     setBarangayId(p.barangay_id || '')
     setSupervisorId(p.supervisor_id || '')
     setEmploymentStatus(p.employment_status || 'Permanent')
@@ -231,6 +246,8 @@ export const UserManagementScreen: React.FC = () => {
     setLicenseType(p.license_type || '')
     setLicenseExpiryDate(p.license_expiry_date || '')
     setContactNumber(p.contact_number || '')
+    setHomeAddress('')
+    setDateOfBirth('')
     setMonthlySalary('')
     setVacationCredits(p.vacation_credits ?? 15.0)
     setSickCredits(p.sick_credits ?? 15.0)
@@ -239,17 +256,30 @@ export const UserManagementScreen: React.FC = () => {
     setEditFieldErrors({})
     setIsEditModalOpen(true)
 
-    // Fetch confidential monthly salary if caller is MHO_ADMIN
+    // Fetch confidential salary and private details if caller is MHO_ADMIN
     if (activeRole === 'MHO_ADMIN') {
       try {
-        const { data: salaryData } = await supabase
-          .from('employee_compensation')
-          .select('monthly_salary')
-          .eq('user_id', p.id)
-          .maybeSingle()
+        const [{ data: salaryData }, { data: privData }] = await Promise.all([
+          supabase
+            .from('employee_compensation')
+            .select('monthly_salary')
+            .eq('user_id', p.id)
+            .maybeSingle(),
+          supabase
+            .from('employee_private_details')
+            .select('home_address, date_of_birth')
+            .eq('user_id', p.id)
+            .maybeSingle(),
+        ])
 
         if (salaryData && typeof salaryData.monthly_salary === 'number') {
           setMonthlySalary(salaryData.monthly_salary)
+        }
+        if (privData && typeof privData.home_address === 'string') {
+          setHomeAddress(privData.home_address)
+        }
+        if (privData && typeof privData.date_of_birth === 'string') {
+          setDateOfBirth(privData.date_of_birth)
         }
       } catch {
         // Table might be pending migration or empty
@@ -283,6 +313,28 @@ export const UserManagementScreen: React.FC = () => {
       setEditFieldErrors(errs)
       return
     }
+    const extraErrs = getZodFieldErrors(adminProfileExtraSchema, {
+      contactNumber,
+      homeAddress,
+      licenseNumber,
+    })
+    const firstExtraErr = Object.values(extraErrs)[0]
+    if (firstExtraErr) {
+      showToast({ type: 'error', message: firstExtraErr })
+      return
+    }
+    if ((barangayId || facilityId) && separationStatus === 'Active') {
+      const todayIso = new Date().toISOString().slice(0, 10)
+      const lic = getLicenseStatus(licenseExpiryDate || null, todayIso)
+      if (lic.restrictDeployment) {
+        showToast({
+          type: 'error',
+          title: 'Expired License Restriction',
+          message: `Cannot assign an active employee with an expired professional license (${licenseExpiryDate}) to a Facility or Barangay.`,
+        })
+        return
+      }
+    }
     setEditFieldErrors({})
 
     if (barangayId && !isValidUuid(barangayId)) {
@@ -302,6 +354,7 @@ export const UserManagementScreen: React.FC = () => {
         role,
         status,
         position: position.trim() || null,
+        facility_id: facilityId || null,
         barangay_id: barangayId || null,
         supervisor_id: supervisorId && supervisorId !== selectedProfile.id ? supervisorId : null,
         employment_status: employmentStatus || 'Permanent',
@@ -347,7 +400,7 @@ export const UserManagementScreen: React.FC = () => {
 
       if (balError) throw new Error(balError.message)
 
-      // Save confidential compensation if MHO_ADMIN and monthlySalary is provided
+      // Save confidential compensation & home address if MHO_ADMIN
       let salaryWarning = false
       if (activeRole === 'MHO_ADMIN' && monthlySalary !== '') {
         try {
@@ -361,6 +414,19 @@ export const UserManagementScreen: React.FC = () => {
           if (compError) throw compError
         } catch {
           salaryWarning = true
+        }
+      }
+
+      if (activeRole === 'MHO_ADMIN' && (homeAddress.trim() !== '' || dateOfBirth !== '')) {
+        try {
+          await supabase.from('employee_private_details').upsert({
+            user_id: selectedProfile.id,
+            home_address: homeAddress.trim() || null,
+            date_of_birth: dateOfBirth || null,
+            updated_at: new Date().toISOString(),
+          })
+        } catch {
+          // Non-fatal in environments without 0020 applied yet
         }
       }
 
@@ -685,6 +751,11 @@ export const UserManagementScreen: React.FC = () => {
                               <div>
                                 <div className="font-bold text-slate-900 flex items-center gap-1.5">
                                   {p.full_name || 'Staff Member'}
+                                  {p.employee_id && (
+                                    <span className="rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-3xs px-2 py-0.2 font-mono font-bold">
+                                      {p.employee_id}
+                                    </span>
+                                  )}
                                   {isSelf && (
                                     <span className="rounded-full bg-teal-100 text-teal-800 text-3xs px-2 py-0.2 font-extrabold">
                                       YOU
@@ -719,10 +790,18 @@ export const UserManagementScreen: React.FC = () => {
 
                           <td className="py-3.5 px-4 text-slate-600">
                             <div>{p.position || '—'}</div>
-                            <div className="text-2xs text-slate-500 mt-0.5">
-                              {p.barangay_id
-                                ? barangays.find((b) => b.id === p.barangay_id)?.name || 'Assigned Station'
-                                : 'Unassigned'}
+                            <div className="text-2xs text-slate-500 mt-0.5 space-x-1.5">
+                              <span>
+                                {p.facility_id
+                                  ? facilities.find((f) => f.id === p.facility_id)?.name || 'Assigned Facility'
+                                  : 'No Facility'}
+                              </span>
+                              <span>&bull;</span>
+                              <span>
+                                {p.barangay_id
+                                  ? barangays.find((b) => b.id === p.barangay_id)?.name || 'Assigned Station'
+                                  : 'Unassigned'}
+                              </span>
                             </div>
                           </td>
 
@@ -879,7 +958,25 @@ export const UserManagementScreen: React.FC = () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Assigned Facility
+                  </label>
+                  <select
+                    value={facilityId}
+                    onChange={(e) => setFacilityId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  >
+                    <option value="">Unassigned Facility</option>
+                    {facilities.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Assigned Barangay</label>
                   <select
@@ -895,7 +992,9 @@ export const UserManagementScreen: React.FC = () => {
                     ))}
                   </select>
                 </div>
+              </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Employment Status</label>
                   <select
@@ -922,6 +1021,98 @@ export const UserManagementScreen: React.FC = () => {
                   />
                 </div>
               </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Home Address (NDA Protected)
+                  </label>
+                  <input
+                    type="text"
+                    value={homeAddress}
+                    onChange={(e) => setHomeAddress(e.target.value)}
+                    placeholder="House / Street, Barangay, Manolo Fortich"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Date of Birth (NDA Protected)
+                  </label>
+                  <input
+                    type="date"
+                    value={dateOfBirth}
+                    onChange={(e) => setDateOfBirth(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
+                  />
+                </div>
+
+              {dateOfBirth && (() => {
+                const ret = evaluateRetirementEligibility(
+                  dateOfBirth,
+                  new Date().toISOString().slice(0, 10),
+                  settings.optional_retirement_age,
+                  settings.mandatory_retirement_age,
+                  Boolean(selectedProfile.service_extended_until_65)
+                )
+                if (ret.status === 'below_retirement' || ret.status === 'unknown') return null
+                return (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-2xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">{ret.label}</span>
+                    {separationStatus === 'Active' && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {ret.status === 'optional_eligible' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const { error } = await supabase.rpc('record_retirement_decision', {
+                                  p_user_id: selectedProfile.id,
+                                  p_decision: 'EXTEND_TO_65',
+                                  p_reason: 'Service extended until mandatory age',
+                                })
+                                if (error) throw error
+                                showToast({ type: 'success', message: 'Recorded service extension until age 65.' })
+                                await fetchProfiles()
+                              } catch (err) {
+                                showToast({ type: 'error', message: getErrorMessage(err) })
+                              }
+                            }}
+                            className="rounded-full border border-teal-300 bg-white px-2.5 py-0.5 text-3xs font-bold text-teal-800 hover:bg-teal-50"
+                          >
+                            Extend Service to {settings.mandatory_retirement_age}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const { error } = await supabase.rpc('record_retirement_decision', {
+                                p_user_id: selectedProfile.id,
+                                p_decision: 'RETIRE',
+                                p_reason:
+                                  ret.status === 'mandatory_due'
+                                    ? `Mandatory retirement at age ${settings.mandatory_retirement_age}`
+                                    : 'Optional retirement approved',
+                              })
+                              if (error) throw error
+                              setSeparationStatus('Retired')
+                              setIsActive(false)
+                              showToast({ type: 'success', message: 'Employee transitioned to Retired status.' })
+                              await fetchProfiles()
+                            } catch (err) {
+                              showToast({ type: 'error', message: getErrorMessage(err) })
+                            }
+                          }}
+                          className="rounded-full bg-rose-700 px-2.5 py-0.5 text-3xs font-bold text-white hover:bg-rose-800"
+                        >
+                          Mark Retired
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
 
               {!hasPaidLeaveEntitlement(employmentStatus) && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-2xs text-amber-900">
@@ -1034,7 +1225,7 @@ export const UserManagementScreen: React.FC = () => {
                 >
                   <option value="">None / Direct to MHO Head</option>
                   {profiles
-                    .filter((sup) => sup.id !== selectedProfile.id && sup.status === 'approved')
+                    .filter((sup) => sup.id !== selectedProfile.id && sup.status === 'approved' && isActiveEmployed(sup))
                     .map((sup) => (
                       <option key={sup.id} value={sup.id}>
                         {sup.full_name} ({sup.position || sup.role})

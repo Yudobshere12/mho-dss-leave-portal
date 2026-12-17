@@ -18,6 +18,26 @@ export interface QueuedOfflineLeave {
 
 const OFFLINE_QUEUE_STORAGE_KEY = 'mho_offline_leave_queue_v1'
 
+const DISALLOWED_OFFLINE_PII_KEYS = [
+  'contact_number',
+  'email',
+  'home_address',
+  'date_of_birth',
+  'license_number',
+  'monthly_salary',
+  'password',
+  'token',
+] as const
+
+/** Strip extra confidential fields before persisting offline queue items in localStorage. */
+export function sanitizeOfflineLeavePayload(payload: LeaveInsert): LeaveInsert {
+  const sanitized = { ...(payload as unknown as Record<string, unknown>) }
+  for (const key of DISALLOWED_OFFLINE_PII_KEYS) {
+    delete sanitized[key]
+  }
+  return sanitized as unknown as LeaveInsert
+}
+
 function safeStorage(): Storage | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -50,7 +70,7 @@ export function enqueueOfflineLeave(
   const item: QueuedOfflineLeave = {
     localId: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     queuedAt: new Date().toISOString(),
-    payload,
+    payload: sanitizeOfflineLeavePayload(payload),
     summary,
   }
   const next = [item, ...queue]

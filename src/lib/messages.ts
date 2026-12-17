@@ -124,6 +124,14 @@ export const MESSAGES = {
     profileUpdateFailed: (detail: string) => `Failed to update user: ${detail}`,
   },
 
+  profile: {
+    updatedSuccess: 'Your personal profile details have been saved.',
+    updateFailed: (detail: string) => `Failed to save profile details: ${detail}`,
+    invalidContact: 'Enter a valid contact number (7 to 20 digits, spaces, +, -, or parentheses).',
+    invalidAddress: 'Home address must be 300 characters or fewer.',
+    invalidLicense: 'PRC license number must be 4 to 30 alphanumeric/hyphen characters.',
+  },
+
   common: {
     approvalLogsLoadFailed: 'Unable to load approval history log at this moment.',
   },

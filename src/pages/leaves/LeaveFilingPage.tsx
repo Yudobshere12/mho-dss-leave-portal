@@ -24,6 +24,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../../context/ToastContext'
 import { supabase } from '../../lib/supabase'
 import { countWorkingDays } from '../../utils/weekday'
+import { findBlackoutOverlaps, type BlackoutPeriodLike } from '../../utils/calendarUtils'
 import { useBarangays } from '../../lib/barangays'
 import { downloadCsForm6Pdf } from '../../lib/leavePdf'
 import { MESSAGES, getErrorMessage } from '../../lib/messages'
@@ -102,6 +103,7 @@ export const LeaveFilingPage: React.FC = () => {
   )
 
   const [leaveTypes, setLeaveTypes] = useState<LeaveTypeRecord[]>(FALLBACK_LEAVE_TYPES)
+  const [blackoutPeriods, setBlackoutPeriods] = useState<BlackoutPeriodLike[]>([])
   const [isTypesLoading, setIsTypesLoading] = useState<boolean>(true)
   const [holidayDates, setHolidayDates] = useState<string[]>([])
   const [filingMode, setFilingMode] = useState<'SELF' | 'ON_BEHALF'>('SELF')
@@ -250,6 +252,18 @@ export const LeaveFilingPage: React.FC = () => {
         }
       } catch {
         // Optional holiday list not configured in system_settings
+      }
+
+      try {
+        const { data: blkData } = await supabase
+          .from('peak_blackout_periods')
+          .select('id, name, start_date, end_date, repeats_yearly, mode, exempt_leave_types, is_active')
+          .eq('is_active', true)
+        if (isMounted && Array.isArray(blkData)) {
+          setBlackoutPeriods(blkData as BlackoutPeriodLike[])
+        }
+      } catch {
+        // Ignore when unmigrated or unmocked
       }
     }
     loadFormReferenceData()
@@ -568,9 +582,28 @@ export const LeaveFilingPage: React.FC = () => {
     }
   }
 
+  const blackoutMatches = useMemo(() => {
+    if (!startDate || !endDate) return []
+    return findBlackoutOverlaps(startDate, endDate, leaveType, blackoutPeriods)
+  }, [startDate, endDate, leaveType, blackoutPeriods])
+
+  const blockedByBlackout = useMemo(
+    () => blackoutMatches.find((m) => m.mode === 'hard_block' && !m.isExempt) || null,
+    [blackoutMatches]
+  )
+
   const handleSubmit = async (e: React.FormEvent, targetStatus: 'DRAFT' | 'SUBMITTED' = 'SUBMITTED') => {
     e.preventDefault()
     setHasAttemptedSubmit(true)
+
+    if (targetStatus === 'SUBMITTED' && blockedByBlackout) {
+      showToast({
+        type: 'error',
+        title: 'Peak / Blackout Restriction',
+        message: `Leave filing is blocked during "${blockedByBlackout.name}" (${blockedByBlackout.occurrenceStart} to ${blockedByBlackout.occurrenceEnd}).`,
+      })
+      return
+    }
 
     if (isApplicantSeparated) {
       showToast({
@@ -1498,6 +1531,30 @@ export const LeaveFilingPage: React.FC = () => {
                       </div>
                     </div>
                   </div>
+
+                  {blackoutMatches.length > 0 && (
+                    <div
+                      className={`mt-2 rounded-lg border px-3 py-2 text-2xs flex items-start gap-2 ${
+                        blockedByBlackout
+                          ? 'border-rose-300 bg-rose-50 text-rose-900'
+                          : 'border-amber-200 bg-amber-50 text-amber-900'
+                      }`}
+                    >
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <div>
+                        {blackoutMatches.map((m) => (
+                          <div key={`${m.periodId}-${m.occurrenceStart}`}>
+                            <strong>{m.name}</strong> ({m.occurrenceStart} &rarr; {m.occurrenceEnd}):{' '}
+                            {m.isExempt
+                              ? `${leaveType} is exempt from this peak blackout period.`
+                              : m.mode === 'hard_block'
+                              ? 'Filing is restricted during this peak period.'
+                              : 'Peak-period staffing advisory applies to these dates.'}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* 6.D Commutation */}
