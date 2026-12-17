@@ -179,4 +179,48 @@ describe('DecisionDialog component', () => {
       reason: 'Barangay coverage verified.',
     })
   })
+
+  it('displays per-facility & per-role daily headcount projection and triggers critical guard when below min', () => {
+    render(
+      <DecisionDialog
+        application={mockApplication}
+        action="APPROVE"
+        isOpen={true}
+        isProcessing={false}
+        staffingProjection={[
+          {
+            duty_date: '2026-11-20',
+            facility_id: 'fac-1',
+            facility_name: 'RHO Alae',
+            staff_cadre: 'ALL',
+            active_total: 4,
+            already_on_leave: 1,
+            applicant_counts_against: 1,
+            remaining_if_approved: 2,
+            min_required: 2,
+            is_critical: false,
+          },
+          {
+            duty_date: '2026-11-20',
+            facility_id: 'fac-1',
+            facility_name: 'RHO Alae',
+            staff_cadre: 'Nurse',
+            active_total: 2,
+            already_on_leave: 0,
+            applicant_counts_against: 1,
+            remaining_if_approved: 1,
+            min_required: 2,
+            is_critical: true,
+          },
+        ]}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(/Remaining Duty Headcount: RHO Alae/i)).toBeInTheDocument()
+    expect(screen.getByText(/Total Remaining: 2 \/ 4 \(Min 2\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Nurse: 1 remaining \(min 2\)/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Confirm Critical Understaffing Override/i)).toBeInTheDocument()
+  })
 })
