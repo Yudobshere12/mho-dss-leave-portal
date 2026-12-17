@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { LeaveTypeBadge } from './LeaveTypeBadge'
 import { DssAdvisoryCard } from './DssAdvisoryCard'
+import { FacilityHeadcountPreview, type FacilityProjectionRow } from './FacilityHeadcountPreview'
 import { Modal } from './Modal'
 import { FieldErrorPopover } from './FieldPopover'
 import { parseDssFromColumn } from '../lib/dssPresenter'
@@ -41,6 +42,7 @@ interface DecisionDialogProps {
   isOpen: boolean
   isProcessing: boolean
   barangayName?: string | null
+  staffingProjection?: FacilityProjectionRow[]
   onClose: () => void
   onConfirm: (
     applicationId: number,
@@ -53,6 +55,7 @@ interface DecisionDialogBodyProps {
   action: 'APPROVE' | 'REJECT' | 'RECOMMEND'
   isProcessing: boolean
   barangayName?: string | null
+  staffingProjection?: FacilityProjectionRow[]
   onClose: () => void
   onConfirm: DecisionDialogProps['onConfirm']
 }
@@ -62,6 +65,7 @@ const DecisionDialogBody: React.FC<DecisionDialogBodyProps> = ({
   action,
   isProcessing,
   barangayName,
+  staffingProjection,
   onClose,
   onConfirm,
 }) => {
@@ -74,6 +78,7 @@ const DecisionDialogBody: React.FC<DecisionDialogBodyProps> = ({
   const [recDecision, setRecDecision] = useState<'for_approval' | 'for_disapproval'>('for_approval')
   const [recReason, setRecReason] = useState<string>('')
   const [criticalOverride, setCriticalOverride] = useState<boolean>(false)
+  const [hasProjectionCritical, setHasProjectionCritical] = useState<boolean>(false)
   const [fieldError, setFieldError] = useState<{ field: 'recReason' | 'days' | 'remarks' | 'disapprovalReason'; message: string } | null>(null)
 
   const dssViewModel = useMemo(() => {
@@ -87,10 +92,11 @@ const DecisionDialogBody: React.FC<DecisionDialogBodyProps> = ({
   }, [application, workingDays])
 
   const hasCriticalStaffWarning = Boolean(
-    application.dss_recommendation &&
-      /critical understaffing|coverage warning|staff-mix imbalance/i.test(
-        application.dss_recommendation
-      )
+    hasProjectionCritical ||
+      (application.dss_recommendation &&
+        /critical understaffing|coverage warning|staff-mix imbalance/i.test(
+          application.dss_recommendation
+        ))
   )
 
   const isApprove = action === 'APPROVE'
@@ -285,6 +291,14 @@ const DecisionDialogBody: React.FC<DecisionDialogBodyProps> = ({
           </div>
         ) : isApprove ? (
           <div className="space-y-3 bg-emerald-50/40 p-3.5 rounded-xl border border-emerald-200">
+            <FacilityHeadcountPreview
+              applicationId={application.id}
+              applicantUserId={application.user_id}
+              startDate={application.start_date}
+              endDate={application.end_date}
+              initialRows={staffingProjection}
+              onCriticalDetected={setHasProjectionCritical}
+            />
             <span className="text-2xs uppercase tracking-wider font-bold text-emerald-900 block">
               Civil Service Form 6 Section 7.D Approval Breakdown
             </span>
@@ -495,6 +509,7 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
   isOpen,
   isProcessing,
   barangayName,
+  staffingProjection,
   onClose,
   onConfirm,
 }) => {
@@ -520,6 +535,7 @@ export const DecisionDialog: React.FC<DecisionDialogProps> = ({
         action={action}
         isProcessing={isProcessing}
         barangayName={barangayName}
+        staffingProjection={staffingProjection}
         onClose={onClose}
         onConfirm={onConfirm}
       />
