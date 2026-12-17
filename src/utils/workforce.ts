@@ -1,5 +1,6 @@
 import type { Database, SeparationStatus, StaffCadre } from '../types/database.types'
 import type { BarangayRecord } from '../lib/barangays'
+import { countWeekdays } from './weekday'
 
 type Profile = Database['public']['Tables']['profiles']['Row']
 
@@ -30,9 +31,11 @@ export const LICENSE_TYPE_OPTIONS = [
 ] as const
 
 export interface LicenseCheckResult {
-  status: 'valid' | 'expiring_soon' | 'expired' | 'not_applicable'
+  status: 'valid' | 'expiring_soon' | 'grace_window' | 'expired' | 'not_applicable'
   label: string
   daysRemaining: number | null
+  elapsedWorkingDays?: number
+  graceWorkingDays?: number
   restrictDeployment: boolean
 }
 
@@ -46,6 +49,7 @@ export interface FacilityVacancySummary {
   authorizedSlots: number
   filledCount: number
   vacantCount: number
+  vacancyRate: number
   overfilledCount: number
   cadreCounts: Record<StaffCadre, number>
   imbalances: StaffMixImbalanceAlert[]
@@ -68,8 +72,8 @@ export function inferStaffCadre(
   if (/(physician|doctor|medical officer|municipal health officer|\bmho\b|dentist)/i.test(pos)) return 'Physician'
   if (/(nurse|\brn\b)/i.test(pos)) return 'Nurse'
   if (/(midwife|\brm\b)/i.test(pos)) return 'Midwife'
-  if (/(medtech|medical technologist|lab|pharmacist)/i.test(pos)) return 'MedTech'
-  if (/(admin|clerk|driver|utility|encoder|aide|administrative)/i.test(pos)) return 'Admin/Support'
+  if (/(medtech|medical technologist|laboratory|\blab\b|pharmacist)/i.test(pos)) return 'MedTech'
+  if (/(admin|clerk|driver|laborer|utility|encoder|aide|administrative)/i.test(pos)) return 'Admin/Support'
   return (explicitCadre as StaffCadre) || 'Other'
 }
 
@@ -93,12 +97,20 @@ export function isActiveEmployed(profile: Pick<Profile, 'is_active' | 'separatio
 
 export const LICENSE_WARNING_WINDOW_DAYS = 30
 export const DEFAULT_LICENSE_LEAD_DAYS = [90, 60, 30]
+export const DEFAULT_LICENSE_RENEWAL_GRACE_WORKING_DAYS = 10
+
+function addDaysIso(dateIso: string, days: number): string {
+  const [y, m, d] = dateIso.slice(0, 10).split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + days))
+  return dt.toISOString().slice(0, 10)
+}
 
 /** Evaluate professional license expiration against todayIso (YYYY-MM-DD). */
 export function getLicenseStatus(
   expiryDate: string | null | undefined,
   todayIso: string,
-  warningWindowDays = LICENSE_WARNING_WINDOW_DAYS
+  warningWindowDays = LICENSE_WARNING_WINDOW_DAYS,
+  graceWorkingDays = 0
 ): LicenseCheckResult {
   if (!expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
     return {
@@ -114,10 +126,24 @@ export function getLicenseStatus(
   const daysRemaining = Math.round((exp - today) / (1000 * 60 * 60 * 24))
 
   if (daysRemaining < 0) {
+    const nextDay = addDaysIso(expiryDate, 1)
+    const elapsedWorkingDays = countWeekdays(nextDay, todayIso.slice(0, 10))
+    if (graceWorkingDays > 0 && elapsedWorkingDays <= graceWorkingDays) {
+      return {
+        status: 'grace_window',
+        label: `Renewal Window (${elapsedWorkingDays}/${graceWorkingDays} wd)`,
+        daysRemaining,
+        elapsedWorkingDays,
+        graceWorkingDays,
+        restrictDeployment: false,
+      }
+    }
     return {
       status: 'expired',
       label: `Expired (${Math.abs(daysRemaining)}d ago)`,
       daysRemaining,
+      elapsedWorkingDays,
+      graceWorkingDays,
       restrictDeployment: true,
     }
   }
@@ -431,6 +457,8 @@ export function computeFacilityVacancies(
 
   const authorizedSlots = Math.max(0, barangay?.authorized_slots ?? 0)
   const vacantCount = authorizedSlots > 0 ? Math.max(0, authorizedSlots - filledCount) : 0
+  const vacancyRate =
+    authorizedSlots > 0 ? Math.round((vacantCount / authorizedSlots) * 1000) / 10 : 0
   const overfilledCount = authorizedSlots > 0 ? Math.max(0, filledCount - authorizedSlots) : 0
   const imbalances = analyzeStaffMixImbalance(employees, onLeaveUserIds, barangay?.role_quotas ?? {})
 
@@ -438,6 +466,7 @@ export function computeFacilityVacancies(
     authorizedSlots,
     filledCount,
     vacantCount,
+    vacancyRate,
     overfilledCount,
     cadreCounts,
     imbalances,

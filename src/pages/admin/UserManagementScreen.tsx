@@ -44,6 +44,7 @@ import { NotAuthorizedFallback } from '../../components/NotAuthorizedFallback'
 import { Modal } from '../../components/Modal'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { FieldErrorPopover } from '../../components/FieldPopover'
+import { PrivacyNoticeLink } from '../../components/PrivacyNoticeLink'
 import { UserManagementSkeleton } from './UserManagementSkeleton'
 import { useSkeletonDelayedLoading } from '../../hooks/useSkeletonLoading'
 import type {
@@ -52,6 +53,7 @@ import type {
   UserStatus,
   StaffCadre,
   SeparationStatus,
+  SeparationCategory,
 } from '../../types/database.types'
 
 type Profile = Database['public']['Tables']['profiles']['Row']
@@ -103,8 +105,10 @@ export const UserManagementScreen: React.FC = () => {
   const [employmentStatus, setEmploymentStatus] = useState('Permanent')
   const [staffCadre, setStaffCadre] = useState<StaffCadre>('Other')
   const [separationStatus, setSeparationStatus] = useState<SeparationStatus>('Active')
+  const [separationCategory, setSeparationCategory] = useState<SeparationCategory>('Active')
   const [separationDate, setSeparationDate] = useState('')
   const [separationReason, setSeparationReason] = useState('')
+  const [editTimeline, setEditTimeline] = useState<Array<{ id: number; event_type: string; effective_date: string; notes: string | null }>>([])
   const [licenseNumber, setLicenseNumber] = useState('')
   const [licenseType, setLicenseType] = useState('')
   const [licenseExpiryDate, setLicenseExpiryDate] = useState('')
@@ -240,8 +244,10 @@ export const UserManagementScreen: React.FC = () => {
     setEmploymentStatus(p.employment_status || 'Permanent')
     setStaffCadre(inferStaffCadre(p.position, p.staff_cadre))
     setSeparationStatus((p.separation_status as SeparationStatus) || 'Active')
+    setSeparationCategory((p.separation_category as SeparationCategory) || 'Active')
     setSeparationDate(p.separation_date || '')
     setSeparationReason(p.separation_reason || '')
+    setEditTimeline([])
     setLicenseNumber(p.license_number || '')
     setLicenseType(p.license_type || '')
     setLicenseExpiryDate(p.license_expiry_date || '')
@@ -259,7 +265,7 @@ export const UserManagementScreen: React.FC = () => {
     // Fetch confidential salary and private details if caller is MHO_ADMIN
     if (activeRole === 'MHO_ADMIN') {
       try {
-        const [{ data: salaryData }, { data: privData }] = await Promise.all([
+        const [{ data: salaryData }, { data: privData }, { data: histData }] = await Promise.all([
           supabase
             .from('employee_compensation')
             .select('monthly_salary')
@@ -270,6 +276,11 @@ export const UserManagementScreen: React.FC = () => {
             .select('home_address, date_of_birth')
             .eq('user_id', p.id)
             .maybeSingle(),
+          supabase
+            .from('employee_employment_history')
+            .select('id, event_type, effective_date, notes')
+            .eq('user_id', p.id)
+            .order('effective_date', { ascending: false }),
         ])
 
         if (salaryData && typeof salaryData.monthly_salary === 'number') {
@@ -280,6 +291,9 @@ export const UserManagementScreen: React.FC = () => {
         }
         if (privData && typeof privData.date_of_birth === 'string') {
           setDateOfBirth(privData.date_of_birth)
+        }
+        if (Array.isArray(histData)) {
+          setEditTimeline(histData)
         }
       } catch {
         // Table might be pending migration or empty
@@ -360,8 +374,10 @@ export const UserManagementScreen: React.FC = () => {
         employment_status: employmentStatus || 'Permanent',
         staff_cadre: inferStaffCadre(position, staffCadre),
         separation_status: separationStatus,
+        separation_category: separationStatus !== 'Active' ? separationCategory : 'Active',
         separation_date: separationStatus !== 'Active' ? separationDate || null : null,
         separation_reason: separationStatus !== 'Active' ? separationReason.trim() || null : null,
+        is_archived: separationStatus !== 'Active',
         license_number: licenseNumber.trim() || null,
         license_type: licenseType.trim() || null,
         license_expiry_date: licenseExpiryDate || null,
@@ -958,6 +974,11 @@ export const UserManagementScreen: React.FC = () => {
                 )}
               </div>
 
+              <PrivacyNoticeLink
+                prefixText="Confidential personnel, salary, and license edits are protected under"
+                linkLabel="RA No. 10173 (Data Privacy Notice)"
+              />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
@@ -1141,7 +1162,21 @@ export const UserManagementScreen: React.FC = () => {
                   <label className="block font-semibold text-slate-700 mb-1">Separation / Lifecycle Status</label>
                   <select
                     value={separationStatus}
-                    onChange={(e) => setSeparationStatus(e.target.value as SeparationStatus)}
+                    onChange={(e) => {
+                      const next = e.target.value as SeparationStatus
+                      setSeparationStatus(next)
+                      if (next === 'Active') {
+                        setSeparationCategory('Active')
+                      } else if (separationCategory === 'Active') {
+                        setSeparationCategory(
+                          next === 'Retired'
+                            ? 'Optional Retirement'
+                            : next === 'Terminated'
+                            ? 'Administrative Offense / Termination'
+                            : 'Resignation'
+                        )
+                      }
+                    }}
                     className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-teal-700"
                   >
                     {SEPARATION_STATUS_OPTIONS.map((opt) => (
@@ -1154,26 +1189,66 @@ export const UserManagementScreen: React.FC = () => {
               </div>
 
               {separationStatus !== 'Active' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3">
-                  <div>
-                    <label className="block font-semibold text-rose-900 mb-1">Separation Date</label>
-                    <input
-                      type="date"
-                      value={separationDate}
-                      onChange={(e) => setSeparationDate(e.target.value)}
-                      className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                    />
+                <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-rose-900 mb-1">Separation / Archive Reason Category</label>
+                      <select
+                        value={separationCategory}
+                        onChange={(e) => setSeparationCategory(e.target.value as SeparationCategory)}
+                        className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                      >
+                        <option value="Optional Retirement">Optional Retirement (Age 60+)</option>
+                        <option value="Mandatory Retirement">Mandatory Retirement (Age 65)</option>
+                        <option value="Resignation">Voluntary Resignation</option>
+                        <option value="End of Contract">End of Contract / COS / JO</option>
+                        <option value="Administrative Offense / Termination">Administrative Offense / Dismissal</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-rose-900 mb-1">Separation Date</label>
+                      <input
+                        type="date"
+                        value={separationDate}
+                        onChange={(e) => setSeparationDate(e.target.value)}
+                        className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
                   </div>
                   <div>
-                    <label className="block font-semibold text-rose-900 mb-1">Separation Remarks</label>
+                    <label className="block font-semibold text-rose-900 mb-1">
+                      Separation Details / Offense Remarks (NDA-Restricted)
+                    </label>
                     <input
                       type="text"
                       value={separationReason}
                       onChange={(e) => setSeparationReason(e.target.value)}
-                      placeholder="e.g. Mandatory retirement / Resigned"
+                      placeholder="e.g. Voluntary resignation / Mandatory age-65 retirement / Administrative offense"
                       className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                     />
                   </div>
+                  <p className="text-3xs text-rose-800">
+                    Separated accounts are non-destructively archived (active filing &amp; duty counts disabled; historical leave &amp; audit trails retained).
+                  </p>
+                </div>
+              )}
+
+              {editTimeline.length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+                  <div className="text-2xs font-bold uppercase tracking-wider text-slate-600">
+                    Recent Employment Timeline
+                  </div>
+                  <ul className="space-y-1 text-2xs">
+                    {editTimeline.slice(0, 4).map((ev) => (
+                      <li key={ev.id} className="flex justify-between gap-2 text-slate-700">
+                        <span className="truncate">
+                          <strong>{ev.event_type}</strong>{ev.notes ? `: ${ev.notes}` : ''}
+                        </span>
+                        <span className="font-mono text-3xs text-slate-500 shrink-0">{ev.effective_date}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 

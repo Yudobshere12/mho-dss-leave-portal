@@ -26,6 +26,7 @@ import { supabase } from '../../lib/supabase'
 import { countWorkingDays } from '../../utils/weekday'
 import { findBlackoutOverlaps, type BlackoutPeriodLike } from '../../utils/calendarUtils'
 import { useBarangays } from '../../lib/barangays'
+import { useFacilities } from '../../lib/facilities'
 import { downloadCsForm6Pdf } from '../../lib/leavePdf'
 import { MESSAGES, getErrorMessage } from '../../lib/messages'
 import { DEFAULT_ADVANCE_NOTICE_DAYS } from '../../lib/validation'
@@ -89,6 +90,7 @@ export const LeaveFilingPage: React.FC = () => {
   const { showToast } = useToast()
   const { settings, isLoading: settingsLoading } = useSystemSettings()
   const { barangays } = useBarangays()
+  const { facilities } = useFacilities()
 
   const [todayDate] = useState<Date>(() => new Date())
   const todayIso = useMemo(() => toIsoDate(todayDate), [todayDate])
@@ -1129,6 +1131,21 @@ export const LeaveFilingPage: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {/* Assigned Facility (Read-Only) */}
+              <div className="space-y-1.5">
+                <label className={labelClass}>Assigned Facility</label>
+                <div className={readOnlyBoxClass}>
+                  <Building className="h-4 w-4 text-teal-600 shrink-0" />
+                  <span className="truncate">
+                    {(() => {
+                      const facId = effectiveApplicantProfile?.facility_id
+                      if (!facId) return 'Unassigned'
+                      return facilities.find((f) => f.id === facId)?.name || 'Assigned Facility'
+                    })()}
+                  </span>
+                </div>
+              </div>
 
               {/* Assigned Barangay (Read-Only) */}
               <div className="space-y-1.5">

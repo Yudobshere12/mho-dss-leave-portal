@@ -26,6 +26,18 @@ import { getLicenseStatus, isActiveEmployed } from '../../utils/workforce'
 import { PageHeader } from '../../components/PageHeader'
 import { ErrorState } from '../../components/ErrorState'
 import { FieldErrorPopover } from '../../components/FieldPopover'
+import { PrivacyNoticeLink } from '../../components/PrivacyNoticeLink'
+
+interface EmploymentHistoryRow {
+  id: number
+  event_type: string
+  previous_employment_status: string | null
+  new_employment_status: string | null
+  previous_position: string | null
+  new_position: string | null
+  effective_date: string
+  notes: string | null
+}
 
 export const MyProfileScreen: React.FC = () => {
   const { user: authUser, profile: authProfile, refreshProfile } = useAuth()
@@ -41,6 +53,7 @@ export const MyProfileScreen: React.FC = () => {
   const [contactNumber, setContactNumber] = useState(activeProfile.contact_number || '')
   const [homeAddress, setHomeAddress] = useState('')
   const [isLoadingPrivate, setIsLoadingPrivate] = useState(true)
+  const [employmentHistory, setEmploymentHistory] = useState<EmploymentHistoryRow[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<
@@ -62,6 +75,26 @@ export const MyProfileScreen: React.FC = () => {
       }
       setContactNumber(activeProfile.contact_number || '')
       setHomeAddress(priv?.home_address || '')
+
+      try {
+        const histQuery = supabase
+          .from('employee_employment_history')
+          .select(
+            'id, event_type, previous_employment_status, new_employment_status, previous_position, new_position, effective_date, notes'
+          )
+          .eq('user_id', activeUserId)
+        if (
+          histQuery &&
+          typeof (histQuery as unknown as { order?: unknown }).order === 'function'
+        ) {
+          const { data: hist } = await histQuery.order('effective_date', { ascending: false })
+          setEmploymentHistory(Array.isArray(hist) ? hist : [])
+        } else {
+          setEmploymentHistory([])
+        }
+      } catch {
+        setEmploymentHistory([])
+      }
     } catch (err) {
       setLoadError(getErrorMessage(err))
     } finally {
@@ -99,9 +132,15 @@ export const MyProfileScreen: React.FC = () => {
       getLicenseStatus(
         activeProfile.license_expiry_date,
         todayIso,
-        Math.max(30, ...settings.license_alert_lead_days)
+        Math.max(30, ...settings.license_alert_lead_days),
+        settings.license_renewal_grace_working_days
       ),
-    [activeProfile.license_expiry_date, todayIso, settings.license_alert_lead_days]
+    [
+      activeProfile.license_expiry_date,
+      todayIso,
+      settings.license_alert_lead_days,
+      settings.license_renewal_grace_working_days,
+    ]
   )
 
   const accountTypeLabel = useMemo(() => {
@@ -214,6 +253,11 @@ export const MyProfileScreen: React.FC = () => {
                   NDA Protected
                 </span>
               </div>
+
+              <PrivacyNoticeLink
+                prefixText="Personal details updated here are confidential under"
+                linkLabel="RA No. 10173 (Data Privacy Notice)"
+              />
 
               <div className="space-y-3 text-xs">
                 <div>
@@ -355,7 +399,7 @@ export const MyProfileScreen: React.FC = () => {
                     className={`rounded-full px-2.5 py-0.5 text-3xs font-bold border ${
                       licenseStatus.status === 'expired'
                         ? 'bg-red-50 text-red-800 border-red-200'
-                        : licenseStatus.status === 'expiring_soon'
+                        : licenseStatus.status === 'expiring_soon' || licenseStatus.status === 'grace_window'
                         ? 'bg-amber-50 text-amber-800 border-amber-200'
                         : licenseStatus.status === 'valid'
                         ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
@@ -387,6 +431,18 @@ export const MyProfileScreen: React.FC = () => {
                   </div>
                 </dl>
 
+                {licenseStatus.status === 'grace_window' && (
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-2xs text-amber-900">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      Your PRC license is within the configurable{' '}
+                      {settings.license_renewal_grace_working_days} working-day renewal window (
+                      {licenseStatus.elapsedWorkingDays ?? 0} working day(s) elapsed). Submit renewal
+                      details to MHO Admin before the processing window ends.
+                    </span>
+                  </div>
+                )}
+
                 {licenseStatus.status === 'expired' && (
                   <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-2xs text-red-900">
                     <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
@@ -394,6 +450,32 @@ export const MyProfileScreen: React.FC = () => {
                       Your professional license is expired. Please coordinate with MHO Admin to
                       update your PRC renewal details.
                     </span>
+                  </div>
+                )}
+
+                {employmentHistory.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <h4 className="text-2xs font-bold uppercase tracking-wider text-slate-500">
+                      Employment Timeline
+                    </h4>
+                    <ul className="space-y-1.5 text-2xs">
+                      {employmentHistory.slice(0, 6).map((item) => (
+                        <li
+                          key={item.id}
+                          className="flex items-start justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 border border-slate-100"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-800">{item.event_type}</span>
+                            {item.notes && (
+                              <span className="text-slate-600"> &mdash; {item.notes}</span>
+                            )}
+                          </div>
+                          <span className="font-mono text-3xs text-slate-500 shrink-0">
+                            {item.effective_date}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
               </section>

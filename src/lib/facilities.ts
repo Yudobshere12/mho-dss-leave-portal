@@ -26,8 +26,8 @@ export const FALLBACK_MHO_FACILITIES: FacilityRecord[] = [
   {
     id: '20000000-0000-4000-8000-000000000002',
     code: 'RHO_LYING_IN',
-    name: 'RHO Lying-in',
-    facility_type: 'Lying-in',
+    name: 'RHO Line-in',
+    facility_type: 'Line-in',
     authorized_slots: 6,
     min_duty_staff: 2,
     role_quotas: { Nurse: 1, Midwife: 2 },
@@ -36,8 +36,8 @@ export const FALLBACK_MHO_FACILITIES: FacilityRecord[] = [
   {
     id: '20000000-0000-4000-8000-000000000003',
     code: 'SANKANAN_LYING_IN',
-    name: 'Sankanan Lying-in',
-    facility_type: 'Lying-in',
+    name: 'Sankanan Line-in',
+    facility_type: 'Line-in',
     authorized_slots: 6,
     min_duty_staff: 2,
     role_quotas: { Nurse: 1, Midwife: 2 },

@@ -28,6 +28,7 @@ export const EMPLOYMENT_STATUS_OPTIONS = [
 ] as const
 
 export const FALLBACK_MANOLO_FORTICH_BARANGAYS: BarangayRecord[] = [
+  { id: 'main-mho', name: 'Main MHO (Central Office)', municipality: 'Manolo Fortich', unit_type: 'Main MHO', facility_name: 'Manolo Fortich Municipal Health Office' },
   { id: 'brgy-01', name: 'Agusan Canyon', municipality: 'Manolo Fortich' },
   { id: 'brgy-02', name: 'Alae', municipality: 'Manolo Fortich' },
   { id: 'brgy-03', name: 'Dahilayan', municipality: 'Manolo Fortich' },
