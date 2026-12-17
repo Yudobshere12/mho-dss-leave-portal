@@ -11,8 +11,10 @@ import {
 } from 'lucide-react'
 import { Modal } from './Modal'
 import {
+  findBlackoutOverlaps,
   getCalendarMonthGrid,
   isDateInRange,
+  type BlackoutPeriodLike,
   type CalendarDay,
 } from '../utils/calendarUtils'
 import { getLeaveTypeTheme, type LeaveTypeRecord } from '../lib/leaveTypes'
@@ -27,6 +29,7 @@ interface LeaveCalendarViewProps {
   applications: LeaveApplication[]
   leaveTypes: LeaveTypeRecord[]
   minDutyStaffThreshold: number
+  blackoutPeriods?: BlackoutPeriodLike[]
   onViewApplication: (app: LeaveApplication) => void
   isLoading?: boolean
 }
@@ -54,6 +57,7 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
   applications,
   leaveTypes,
   minDutyStaffThreshold = 2,
+  blackoutPeriods = [],
   onViewApplication,
   isLoading = false,
 }) => {
@@ -256,6 +260,12 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
               <span className="font-medium text-slate-700">Rejected</span>
             </span>
           )}
+          {blackoutPeriods.length > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-5 rounded bg-rose-100 border border-rose-300 inline-block" />
+              <span className="font-medium text-rose-800">Peak / Blackout Period</span>
+            </span>
+          )}
         </div>
 
         {/* Coverage Note */}
@@ -289,6 +299,13 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
             <div key={weekIdx} className="grid grid-cols-7 divide-x divide-slate-200 min-h-[110px]">
               {week.days.map((day) => {
                 const dayLeaves = dayLeavesMap.get(day.dateString) || []
+                const dayBlackouts = findBlackoutOverlaps(
+                  day.dateString,
+                  day.dateString,
+                  '__NONE__',
+                  blackoutPeriods
+                )
+                const isBlackout = dayBlackouts.length > 0 && day.isCurrentMonth
                 const isOverThreshold = dayLeaves.length >= minDutyStaffThreshold
                 const maxDisplay = 2
                 const overflowCount = dayLeaves.length - maxDisplay
@@ -296,9 +313,12 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                 return (
                   <div
                     key={day.dateString}
+                    title={isBlackout ? `Peak/Blackout: ${dayBlackouts.map((b) => b.name).join(', ')}` : undefined}
                     className={`p-1.5 transition-colors flex flex-col justify-between ${
                       !day.isCurrentMonth
                         ? 'bg-slate-50/50 text-slate-400'
+                        : isBlackout
+                        ? 'bg-rose-50/80 text-rose-900'
                         : day.isWeekend
                         ? 'bg-slate-50/70 text-slate-600'
                         : 'bg-white text-slate-800'
