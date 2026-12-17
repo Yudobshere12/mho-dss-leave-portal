@@ -235,6 +235,22 @@ export const EventCalendarPanel: React.FC<EventCalendarPanelProps> = ({
         </div>
       </div>
 
+      {/* Calendar Legend */}
+      <div className="flex flex-wrap items-center gap-3 text-3xs text-slate-600">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-xs bg-teal-50 border border-teal-300" />
+          MHO Activity / Event
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-xs bg-rose-100 border border-rose-300" />
+          Peak / Restricted Period
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-xs bg-white ring-1 ring-teal-700" />
+          Today
+        </span>
+      </div>
+
       {/* Blackout Banner for this month */}
       {monthBlackouts.length > 0 && (
         <div className="rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-2 text-2xs text-rose-900 space-y-1">

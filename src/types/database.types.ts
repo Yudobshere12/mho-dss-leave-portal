@@ -32,6 +32,14 @@ export type ActingAsRole =
 
 export type StaffCadre = 'Physician' | 'Nurse' | 'Midwife' | 'MedTech' | 'Admin/Support' | 'Other'
 export type SeparationStatus = 'Active' | 'Retired' | 'Terminated' | 'Resigned'
+export type SeparationCategory =
+  | 'Active'
+  | 'Optional Retirement'
+  | 'Mandatory Retirement'
+  | 'Resignation'
+  | 'End of Contract'
+  | 'Administrative Offense / Termination'
+  | 'Other'
 export type UnitType = 'Main MHO' | 'BHU'
 
 export type CommutationType = 'requested' | 'not_requested'
@@ -88,8 +96,10 @@ export interface Database {
           contact_number?: string | null
           staff_cadre?: StaffCadre
           separation_status?: SeparationStatus
+          separation_category?: SeparationCategory
           separation_date?: string | null
           separation_reason?: string | null
+          is_archived?: boolean
           retirement_eligible_since?: string | null
           service_extended_until_65?: boolean
           service_extension_note?: string | null
@@ -124,8 +134,10 @@ export interface Database {
           contact_number?: string | null
           staff_cadre?: StaffCadre
           separation_status?: SeparationStatus
+          separation_category?: SeparationCategory
           separation_date?: string | null
           separation_reason?: string | null
+          is_archived?: boolean
           retirement_eligible_since?: string | null
           service_extended_until_65?: boolean
           service_extension_note?: string | null
@@ -160,8 +172,10 @@ export interface Database {
           contact_number?: string | null
           staff_cadre?: StaffCadre
           separation_status?: SeparationStatus
+          separation_category?: SeparationCategory
           separation_date?: string | null
           separation_reason?: string | null
+          is_archived?: boolean
           retirement_eligible_since?: string | null
           service_extended_until_65?: boolean
           service_extension_note?: string | null
@@ -178,6 +192,53 @@ export interface Database {
           created_at?: string
           updated_at?: string
         }
+        Relationships: []
+      }
+      employee_employment_history: {
+        Row: {
+          id: number
+          user_id: string
+          event_type:
+            | 'HIRED'
+            | 'STATUS_CHANGE'
+            | 'TRANSFER'
+            | 'PROMOTION'
+            | 'EXTENSION'
+            | 'SEPARATION'
+            | 'REACTIVATION'
+          previous_employment_status: string | null
+          new_employment_status: string | null
+          previous_position: string | null
+          new_position: string | null
+          previous_facility_id: string | null
+          new_facility_id: string | null
+          effective_date: string
+          notes: string | null
+          recorded_by: string | null
+          created_at: string
+        }
+        Insert: {
+          user_id: string
+          event_type:
+            | 'HIRED'
+            | 'STATUS_CHANGE'
+            | 'TRANSFER'
+            | 'PROMOTION'
+            | 'EXTENSION'
+            | 'SEPARATION'
+            | 'REACTIVATION'
+          previous_employment_status?: string | null
+          new_employment_status?: string | null
+          previous_position?: string | null
+          new_position?: string | null
+          previous_facility_id?: string | null
+          new_facility_id?: string | null
+          effective_date?: string
+          notes?: string | null
+          recorded_by?: string | null
+          created_at?: string
+        }
+        Update: Record<string, never>
         Relationships: []
       }
       employee_private_details: {

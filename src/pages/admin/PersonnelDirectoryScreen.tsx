@@ -174,24 +174,31 @@ export const PersonnelDirectoryScreen: React.FC = () => {
   const rows = data ?? []
 
   const filtered = rows.filter((p) => {
+    const q = search.trim().toLowerCase()
     const matchSearch =
-      search.trim() === '' ||
-      p.full_name.toLowerCase().includes(search.toLowerCase()) ||
-      p.email.toLowerCase().includes(search.toLowerCase()) ||
-      (p.position ?? '').toLowerCase().includes(search.toLowerCase())
+      q === '' ||
+      p.full_name.toLowerCase().includes(q) ||
+      (p.employee_id ?? '').toLowerCase().includes(q) ||
+      p.email.toLowerCase().includes(q) ||
+      (p.position ?? '').toLowerCase().includes(q)
     const matchRole = roleFilter === 'all' || p.role === roleFilter
     const matchFacility =
       facilityFilter === 'all' ||
       (facilityFilter === 'unassigned' ? !p.facility_id : p.facility_id === facilityFilter)
+    const lic = getLicenseStatus(
+      p.license_expiry_date,
+      todayIso,
+      licenseWarningDays,
+      settings.license_renewal_grace_working_days
+    )
     const matchStatus =
       statusFilter === 'all' ||
       (statusFilter === 'active' && isActiveEmployed(p)) ||
       (statusFilter === 'inactive' && !isActiveEmployed(p)) ||
       (statusFilter === 'retired_terminated' && p.separation_status !== 'Active') ||
-      (statusFilter === 'expiring_soon' &&
-        getLicenseStatus(p.license_expiry_date, todayIso, licenseWarningDays).status === 'expiring_soon') ||
-      (statusFilter === 'expired_license' &&
-        getLicenseStatus(p.license_expiry_date, todayIso, licenseWarningDays).status === 'expired')
+      (statusFilter === 'expiring_soon' && lic.status === 'expiring_soon') ||
+      (statusFilter === 'grace_window' && lic.status === 'grace_window') ||
+      (statusFilter === 'expired_license' && lic.status === 'expired')
     return matchSearch && matchRole && matchFacility && matchStatus
   })
 
@@ -199,8 +206,13 @@ export const PersonnelDirectoryScreen: React.FC = () => {
   const unassignedFacilityCount = rows.filter((r) => isActiveEmployed(r) && !r.facility_id).length
   const flaggedLicenses = rows.filter((r) => {
     if (!isActiveEmployed(r)) return false
-    const st = getLicenseStatus(r.license_expiry_date, todayIso, licenseWarningDays).status
-    return st === 'expired' || st === 'expiring_soon'
+    const st = getLicenseStatus(
+      r.license_expiry_date,
+      todayIso,
+      licenseWarningDays,
+      settings.license_renewal_grace_working_days
+    ).status
+    return st === 'expired' || st === 'grace_window' || st === 'expiring_soon'
   })
 
   const handleExportCsv = () => {
@@ -290,7 +302,7 @@ export const PersonnelDirectoryScreen: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, email, position…"
+            placeholder="Search ID, name, email, position…"
             className="w-full rounded-xl border border-slate-300 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-teal-700/20"
           />
         </div>
@@ -326,8 +338,9 @@ export const PersonnelDirectoryScreen: React.FC = () => {
           <option value="all">All Status</option>
           <option value="active">Active Only</option>
           <option value="inactive">Inactive Only</option>
-          <option value="retired_terminated">Retired / Terminated / Resigned</option>
+          <option value="retired_terminated">Retired / Terminated / Resigned (Archived)</option>
           <option value="expiring_soon">Expiring License ({licenseWarningDays}d window)</option>
+          <option value="grace_window">Renewal Window ({settings.license_renewal_grace_working_days} wd)</option>
           <option value="expired_license">Expired License</option>
         </select>
       </div>
@@ -344,7 +357,12 @@ export const PersonnelDirectoryScreen: React.FC = () => {
           </div>
           <div className="flex flex-wrap gap-1.5">
             {flaggedLicenses.map((emp) => {
-              const lic = getLicenseStatus(emp.license_expiry_date, todayIso, licenseWarningDays)
+              const lic = getLicenseStatus(
+                emp.license_expiry_date,
+                todayIso,
+                licenseWarningDays,
+                settings.license_renewal_grace_working_days
+              )
               return (
                 <span
                   key={emp.id}
@@ -405,12 +423,24 @@ export const PersonnelDirectoryScreen: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {filtered.map((p) => {
-                  const lic = getLicenseStatus(p.license_expiry_date, todayIso, licenseWarningDays)
+                  const lic = getLicenseStatus(
+                    p.license_expiry_date,
+                    todayIso,
+                    licenseWarningDays,
+                    settings.license_renewal_grace_working_days
+                  )
                   const plantilla = isPlantillaStatus(p.employment_status)
                   return (
                   <tr key={p.id} className="hover:bg-slate-50/50">
                     <td className="px-4 py-2.5">
-                      <div className="font-semibold text-slate-900">{p.full_name}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-slate-900">{p.full_name}</span>
+                        {p.employee_id && (
+                          <span className="font-mono text-3xs rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
+                            {p.employee_id}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-slate-400 text-2xs">
                         {canRevealSensitive && revealSensitive ? p.email : maskEmail(p.email)}
                       </div>
@@ -480,7 +510,7 @@ export const PersonnelDirectoryScreen: React.FC = () => {
                             className={`inline-block rounded-full px-2 py-0.5 text-3xs font-semibold ${
                               lic.status === 'expired'
                                 ? 'bg-red-100 text-red-800 border border-red-200'
-                                : lic.status === 'expiring_soon'
+                                : lic.status === 'expiring_soon' || lic.status === 'grace_window'
                                 ? 'bg-amber-100 text-amber-800 border border-amber-200'
                                 : 'bg-slate-100 text-slate-600 border border-slate-200'
                             }`}

@@ -43,6 +43,8 @@ describe('workforce utilities', () => {
     expect(inferStaffCadre('Rural Health Midwife I')).toBe('Midwife')
     expect(inferStaffCadre('Medical Technologist I')).toBe('MedTech')
     expect(inferStaffCadre('Administrative Officer V')).toBe('Admin/Support')
+    expect(inferStaffCadre('Municipal Driver')).toBe('Admin/Support')
+    expect(inferStaffCadre('Facility Laborer')).toBe('Admin/Support')
     expect(inferStaffCadre('Unknown Role', 'Physician')).toBe('Physician')
   })
 
@@ -73,6 +75,17 @@ describe('workforce utilities', () => {
     expect(getLicenseStatus('2027-06-01', '2026-12-13')).toMatchObject({
       status: 'valid',
       restrictDeployment: false,
+    })
+    // 10-working-day renewal grace window boundaries (Dec 1 Tue expiry -> Dec 15 Tue = 10 wd; Dec 16 Wed = 11 wd)
+    expect(getLicenseStatus('2026-12-01', '2026-12-15', 30, 10)).toMatchObject({
+      status: 'grace_window',
+      elapsedWorkingDays: 10,
+      restrictDeployment: false,
+    })
+    expect(getLicenseStatus('2026-12-01', '2026-12-16', 30, 10)).toMatchObject({
+      status: 'expired',
+      elapsedWorkingDays: 11,
+      restrictDeployment: true,
     })
   })
 
@@ -192,5 +205,20 @@ describe('workforce utilities', () => {
     expect(calculateAgeOnDate('1964-02-29', '2029-03-01')).toBe(65)
     expect('MHO-001').toMatch(/^[A-Z0-9]+-[0-9]{3,}$/)
     expect('MHO-035').toMatch(/^[A-Z0-9]+-[0-9]{3,}$/)
+  })
+
+  it('computes facility vacancy counts and percentage vacancyRate excluding archived/separated staff', () => {
+    const summary = computeFacilityVacancies(
+      { authorized_slots: 6, role_quotas: { Nurse: 1, Midwife: 2 } },
+      [
+        makeProfile({ id: 'u-1', staff_cadre: 'Nurse' }),
+        makeProfile({ id: 'u-2', staff_cadre: 'Midwife' }),
+        makeProfile({ id: 'u-3', staff_cadre: 'Midwife' }),
+        makeProfile({ id: 'u-4', staff_cadre: 'Midwife', is_active: false, separation_status: 'Resigned' }),
+      ]
+    )
+    expect(summary.filledCount).toBe(3)
+    expect(summary.vacantCount).toBe(3)
+    expect(summary.vacancyRate).toBe(50)
   })
 })

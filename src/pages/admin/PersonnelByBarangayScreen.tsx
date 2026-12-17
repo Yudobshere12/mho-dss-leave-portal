@@ -585,6 +585,50 @@ export const PersonnelByBarangayScreen: React.FC = () => {
         </div>
       </div>
 
+      {/* 5-Facility Staffing Complement & Vacancy Overview */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+            MHO Assigned Facilities — Complement &amp; Vacancy Overview ({facilities.length})
+          </h2>
+          <span className="text-3xs text-slate-500">
+            Based on active assigned personnel vs. configured facility slots
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          {facilities.map((fac) => {
+            const assigned = profiles.filter((p) => p.facility_id === fac.id)
+            const summary = computeFacilityVacancies(
+              { authorized_slots: fac.authorized_slots, role_quotas: fac.role_quotas },
+              assigned
+            )
+            return (
+              <div
+                key={fac.id}
+                className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1 text-2xs"
+              >
+                <div className="font-bold text-slate-900 truncate" title={fac.name}>
+                  {fac.name}
+                </div>
+                <div className="text-slate-600">
+                  Filled: <strong>{summary.filledCount}</strong> / {summary.authorizedSlots} slots
+                </div>
+                <div className="flex items-center justify-between text-3xs">
+                  <span
+                    className={
+                      summary.vacantCount > 0 ? 'font-semibold text-indigo-700' : 'font-semibold text-emerald-700'
+                    }
+                  >
+                    Vacancy: {summary.vacantCount} ({summary.vacancyRate.toFixed(1)}%)
+                  </span>
+                  <span className="text-slate-500">Min: {fac.min_duty_staff}</span>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
       {/* Filters Toolbar */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
         <div className="relative sm:col-span-2">
@@ -671,7 +715,8 @@ export const PersonnelByBarangayScreen: React.FC = () => {
                           : 'bg-emerald-50 border-emerald-200 text-emerald-800'
                       }`}
                     >
-                      Vacancies: <strong>{group.vacancySummary.vacantCount}</strong>
+                      Vacancies: <strong>{group.vacancySummary.vacantCount}</strong> (
+                      {group.vacancySummary.vacancyRate.toFixed(1)}%)
                     </span>
                   )}
                   <span

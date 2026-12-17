@@ -28,6 +28,7 @@ import { useAuth } from '../context/AuthContext'
 import { useDevRole } from '../context/DevRoleContext'
 import { useToast } from '../context/ToastContext'
 import { DEFAULT_SYSTEM_SETTINGS } from '../lib/systemSettings'
+import { useFacilities } from '../lib/facilities'
 import { MESSAGES, getErrorMessage } from '../lib/messages'
 import {
   normalizeLeaveStatus,
@@ -46,6 +47,7 @@ interface CSForm6DetailModalProps {
   isOpen: boolean
   onClose: () => void
   onUpdated?: () => void
+  facilityName?: string | null
   barangayName?: string | null
   officeName?: string
   hrmoName?: string
@@ -59,6 +61,7 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
   isOpen,
   onClose,
   onUpdated,
+  facilityName,
   barangayName,
   officeName = DEFAULT_SYSTEM_SETTINGS.office_name,
   hrmoName = DEFAULT_SYSTEM_SETTINGS.hrmo_name,
@@ -71,7 +74,16 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
   const { showToast } = useToast()
   const activeUserId = authUser?.id || currentUser.id
   const activeRole = authRole || currentUser.role
+  const { facilities } = useFacilities()
   const { isActiveDelegate } = useApprovalAuthority(activeUserId, activeRole, availableProfiles)
+  const resolvedFacilityName =
+    facilityName ||
+    (() => {
+      const applicant = availableProfiles.find((p) => p.id === application?.user_id)
+      return applicant?.facility_id
+        ? facilities.find((f) => f.id === applicant.facility_id)?.name || null
+        : null
+    })()
 
   const [approvalLogs, setApprovalLogs] = useState<ApprovalLog[]>([])
   const [actionBusy, setActionBusy] = useState(false)
@@ -311,6 +323,18 @@ export const CSForm6DetailModal: React.FC<CSForm6DetailModalProps> = ({
                 </span>
               </div>
             </div>
+
+            {resolvedFacilityName && (
+              <div className="flex flex-col justify-end gap-1.5">
+                <span className="block text-xs uppercase font-bold text-slate-500 tracking-wide whitespace-nowrap">
+                  Assigned Facility
+                </span>
+                <div className="h-10 px-3 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold text-xs flex items-center gap-2 overflow-hidden shadow-2xs">
+                  <Building className="h-4 w-4 text-teal-600 shrink-0" />
+                  <span className="truncate">{resolvedFacilityName}</span>
+                </div>
+              </div>
+            )}
 
             {barangayName && (
               <div className="flex flex-col justify-end gap-1.5 sm:col-span-2">

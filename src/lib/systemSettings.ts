@@ -10,6 +10,7 @@ export interface SystemSettingsValues {
   min_duty_staff: number
   license_validity_years: number
   license_alert_lead_days: number[]
+  license_renewal_grace_working_days: number
   optional_retirement_age: number
   mandatory_retirement_age: number
   advance_notice_days: number
@@ -25,6 +26,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingsValues = {
   min_duty_staff: 2,
   license_validity_years: 3,
   license_alert_lead_days: [90, 60, 30],
+  license_renewal_grace_working_days: 10,
   optional_retirement_age: 60,
   mandatory_retirement_age: 65,
   advance_notice_days: 5,
@@ -88,6 +90,10 @@ export function useSystemSettings() {
                 row.value,
                 DEFAULT_SYSTEM_SETTINGS.license_alert_lead_days
               )
+            if (row.key === 'license_renewal_grace_working_days') {
+              const parsed = parseInt(row.value, 10)
+              mapped.license_renewal_grace_working_days = Number.isFinite(parsed) && parsed >= 0 ? parsed : 10
+            }
             if (row.key === 'optional_retirement_age')
               mapped.optional_retirement_age = parseInt(row.value, 10) || 60
             if (row.key === 'mandatory_retirement_age')
