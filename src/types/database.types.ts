@@ -72,6 +72,7 @@ export interface Database {
       profiles: {
         Row: {
           id: string
+          employee_id?: string | null
           full_name: string
           email: string
           role: UserRole
@@ -80,6 +81,7 @@ export interface Database {
           reviewed_at?: string | null
           avatar_url?: string | null
           position: string | null
+          facility_id?: string | null
           barangay_id?: string | null
           supervisor_id?: string | null
           employment_status?: string
@@ -88,6 +90,11 @@ export interface Database {
           separation_status?: SeparationStatus
           separation_date?: string | null
           separation_reason?: string | null
+          retirement_eligible_since?: string | null
+          service_extended_until_65?: boolean
+          service_extension_note?: string | null
+          service_extension_by?: string | null
+          service_extension_at?: string | null
           license_number?: string | null
           license_type?: string | null
           license_expiry_date?: string | null
@@ -101,6 +108,7 @@ export interface Database {
         }
         Insert: {
           id?: string
+          employee_id?: string | null
           full_name: string
           email: string
           role?: UserRole
@@ -109,6 +117,7 @@ export interface Database {
           reviewed_at?: string | null
           avatar_url?: string | null
           position?: string | null
+          facility_id?: string | null
           barangay_id?: string | null
           supervisor_id?: string | null
           employment_status?: string
@@ -117,6 +126,11 @@ export interface Database {
           separation_status?: SeparationStatus
           separation_date?: string | null
           separation_reason?: string | null
+          retirement_eligible_since?: string | null
+          service_extended_until_65?: boolean
+          service_extension_note?: string | null
+          service_extension_by?: string | null
+          service_extension_at?: string | null
           license_number?: string | null
           license_type?: string | null
           license_expiry_date?: string | null
@@ -130,6 +144,7 @@ export interface Database {
         }
         Update: {
           id?: string
+          employee_id?: string | null
           full_name?: string
           email?: string
           role?: UserRole
@@ -138,6 +153,7 @@ export interface Database {
           reviewed_at?: string | null
           avatar_url?: string | null
           position?: string | null
+          facility_id?: string | null
           barangay_id?: string | null
           supervisor_id?: string | null
           employment_status?: string
@@ -146,6 +162,11 @@ export interface Database {
           separation_status?: SeparationStatus
           separation_date?: string | null
           separation_reason?: string | null
+          retirement_eligible_since?: string | null
+          service_extended_until_65?: boolean
+          service_extension_note?: string | null
+          service_extension_by?: string | null
+          service_extension_at?: string | null
           license_number?: string | null
           license_type?: string | null
           license_expiry_date?: string | null
@@ -153,6 +174,66 @@ export interface Database {
           vacation_credits?: number
           sick_credits?: number
           emergency_credits?: number
+          is_active?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      employee_private_details: {
+        Row: {
+          user_id: string
+          home_address: string | null
+          date_of_birth: string | null
+          updated_at: string
+        }
+        Insert: {
+          user_id: string
+          home_address?: string | null
+          date_of_birth?: string | null
+          updated_at?: string
+        }
+        Update: {
+          user_id?: string
+          home_address?: string | null
+          date_of_birth?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      facilities: {
+        Row: {
+          id: string
+          code: string
+          name: string
+          facility_type: string
+          authorized_slots: number
+          min_duty_staff: number
+          role_quotas: Json
+          is_active: boolean
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          code: string
+          name: string
+          facility_type?: string
+          authorized_slots?: number
+          min_duty_staff?: number
+          role_quotas?: Json
+          is_active?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          code?: string
+          name?: string
+          facility_type?: string
+          authorized_slots?: number
+          min_duty_staff?: number
+          role_quotas?: Json
           is_active?: boolean
           created_at?: string
           updated_at?: string
@@ -580,6 +661,124 @@ export interface Database {
         }
         Relationships: []
       }
+      notifications: {
+        Row: {
+          id: number
+          user_id: string
+          category: 'LICENSE_EXPIRY' | 'RETIREMENT' | 'LEAVE' | 'SYSTEM'
+          title: string
+          message: string
+          metadata: Json
+          is_read: boolean
+          created_at: string
+        }
+        Insert: {
+          user_id: string
+          category: 'LICENSE_EXPIRY' | 'RETIREMENT' | 'LEAVE' | 'SYSTEM'
+          title: string
+          message: string
+          metadata?: Json
+          is_read?: boolean
+          created_at?: string
+        }
+        Update: {
+          is_read?: boolean
+        }
+        Relationships: []
+      }
+      license_alert_dispatches: {
+        Row: {
+          id: number
+          user_id: string
+          license_expiry_date: string
+          threshold_days: number
+          notified_at: string
+        }
+        Insert: {
+          user_id: string
+          license_expiry_date: string
+          threshold_days: number
+          notified_at?: string
+        }
+        Update: Record<string, never>
+        Relationships: []
+      }
+      mho_events: {
+        Row: {
+          id: number
+          title: string
+          description: string | null
+          event_date: string
+          end_date: string
+          event_type: 'EVENT' | 'HOLIDAY' | 'CAMPAIGN' | 'MEETING'
+          facility_id: string | null
+          created_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          title: string
+          description?: string | null
+          event_date: string
+          end_date: string
+          event_type?: 'EVENT' | 'HOLIDAY' | 'CAMPAIGN' | 'MEETING'
+          facility_id?: string | null
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          title?: string
+          description?: string | null
+          event_date?: string
+          end_date?: string
+          event_type?: 'EVENT' | 'HOLIDAY' | 'CAMPAIGN' | 'MEETING'
+          facility_id?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      peak_blackout_periods: {
+        Row: {
+          id: number
+          name: string
+          start_date: string
+          end_date: string
+          repeats_yearly: boolean
+          mode: 'warn_only' | 'hard_block'
+          exempt_leave_types: string[]
+          is_active: boolean
+          notes: string | null
+          created_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          name: string
+          start_date: string
+          end_date: string
+          repeats_yearly?: boolean
+          mode?: 'warn_only' | 'hard_block'
+          exempt_leave_types?: string[]
+          is_active?: boolean
+          notes?: string | null
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          name?: string
+          start_date?: string
+          end_date?: string
+          repeats_yearly?: boolean
+          mode?: 'warn_only' | 'hard_block'
+          exempt_leave_types?: string[]
+          is_active?: boolean
+          notes?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -662,6 +861,80 @@ export interface Database {
       accept_privacy_notice: {
         Args: Record<string, never>
         Returns: string
+      }
+      update_my_profile: {
+        Args: {
+          p_contact_number?: string | null
+          p_home_address?: string | null
+        }
+        Returns: Json
+      }
+      admin_assign_facility: {
+        Args: {
+          p_user_id: string
+          p_facility_id?: string | null
+        }
+        Returns: Database['public']['Tables']['profiles']['Row']
+      }
+      upsert_facility: {
+        Args: {
+          p_id?: string | null
+          p_code?: string | null
+          p_name?: string | null
+          p_facility_type?: string
+          p_authorized_slots?: number
+          p_min_duty_staff?: number
+          p_role_quotas?: Json
+        }
+        Returns: Database['public']['Tables']['facilities']['Row']
+      }
+      admin_update_employee_profile: {
+        Args: {
+          p_user_id: string
+          p_full_name: string
+          p_role: UserRole
+          p_status: UserStatus
+          p_position?: string | null
+          p_barangay_id?: string | null
+          p_supervisor_id?: string | null
+          p_employment_status?: string
+          p_staff_cadre?: string
+          p_separation_status?: string
+          p_separation_date?: string | null
+          p_separation_reason?: string | null
+          p_license_number?: string | null
+          p_license_type?: string | null
+          p_license_expiry_date?: string | null
+          p_contact_number?: string | null
+          p_home_address?: string | null
+          p_date_of_birth?: string | null
+          p_vacation_credits?: number
+          p_sick_credits?: number
+          p_emergency_credits?: number
+          p_is_active?: boolean
+        }
+        Returns: Json
+      }
+      get_safe_personnel_directory: {
+        Args: Record<string, never>
+        Returns: {
+          id: string
+          employee_id: string | null
+          full_name: string
+          role: UserRole
+          status: UserStatus
+          position: string | null
+          staff_cadre: string | null
+          employment_status: string | null
+          facility_id: string | null
+          barangay_id: string | null
+          supervisor_id: string | null
+          separation_status: string | null
+          is_active: boolean
+          license_expiry_date: string | null
+          contact_number_masked: string | null
+          email_masked: string | null
+        }[]
       }
       log_data_privacy_event: {
         Args: {
@@ -750,6 +1023,73 @@ export interface Database {
           p_supervisor_id?: string | null
         }
         Returns: Database['public']['Tables']['profiles']['Row']
+      }
+      generate_prc_license_alerts: {
+        Args: {
+          p_as_of?: string
+        }
+        Returns: number
+      }
+      run_daily_workforce_maintenance: {
+        Args: Record<string, never>
+        Returns: Json
+      }
+      get_age_on_date: {
+        Args: {
+          p_dob: string
+          p_ref: string
+        }
+        Returns: number | null
+      }
+      record_retirement_decision: {
+        Args: {
+          p_user_id: string
+          p_decision: 'RETIRE' | 'EXTEND_TO_65'
+          p_effective_date?: string
+          p_reason?: string | null
+        }
+        Returns: Database['public']['Tables']['profiles']['Row']
+      }
+      process_mandatory_retirements: {
+        Args: {
+          p_as_of?: string
+        }
+        Returns: Json
+      }
+      check_blackout_overlap: {
+        Args: {
+          p_start_date: string
+          p_end_date: string
+          p_leave_type: string
+        }
+        Returns: {
+          period_id: number
+          name: string
+          occurrence_start: string
+          occurrence_end: string
+          mode: 'warn_only' | 'hard_block'
+          is_exempt: boolean
+        }[]
+      }
+      get_facility_staffing_projection: {
+        Args: {
+          p_user_id: string | null
+          p_start_date: string
+          p_end_date: string
+          p_exclude_leave_id?: number | null
+        }
+        Returns: {
+          duty_date: string
+          facility_id: string | null
+          facility_name: string
+          staff_cadre: string
+          active_total: number
+          already_on_leave: number
+          applicant_counts_against: number
+          remaining_if_approved: number
+          min_required: number
+          is_critical: boolean
+        }[]
       }
     }
     Enums: {
