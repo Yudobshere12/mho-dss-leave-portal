@@ -111,3 +111,92 @@ export function getCalendarMonthGrid(year: number, monthIndex: number): Calendar
 export function isDateInRange(targetDateStr: string, startDateStr: string, endDateStr: string): boolean {
   return targetDateStr >= startDateStr && targetDateStr <= endDateStr
 }
+
+export interface BlackoutPeriodLike {
+  id: number
+  name: string
+  start_date: string
+  end_date: string
+  repeats_yearly: boolean
+  mode: 'warn_only' | 'hard_block'
+  exempt_leave_types: string[]
+  is_active: boolean
+}
+
+export interface BlackoutMatch {
+  periodId: number
+  name: string
+  occurrenceStart: string
+  occurrenceEnd: string
+  mode: 'warn_only' | 'hard_block'
+  isExempt: boolean
+}
+
+function diffDaysUtc(startIso: string, endIso: string): number {
+  const s = new Date(`${startIso}T00:00:00Z`).getTime()
+  const e = new Date(`${endIso}T00:00:00Z`).getTime()
+  return Math.round((e - s) / (1000 * 60 * 60 * 24))
+}
+
+function addDaysUtc(startIso: string, days: number): string {
+  const d = new Date(`${startIso}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+function clampDayForYearMonth(year: number, month1Based: number, day: number): number {
+  const maxDay = new Date(Date.UTC(year, month1Based, 0)).getUTCDate()
+  return Math.min(day, maxDay)
+}
+
+/** Find active blackout / peak periods overlapping [startDate, endDate] matching SQL check_blackout_overlap. */
+export function findBlackoutOverlaps(
+  startDate: string,
+  endDate: string,
+  leaveType: string,
+  periods: BlackoutPeriodLike[]
+): BlackoutMatch[] {
+  if (!startDate || !endDate || endDate < startDate || periods.length === 0) return []
+  const normType = (leaveType || '').trim().toUpperCase()
+  const startYr = Number(startDate.slice(0, 4)) - 1
+  const endYr = Number(endDate.slice(0, 4))
+  const matches: BlackoutMatch[] = []
+
+  for (const p of periods) {
+    if (!p.is_active) continue
+    const isExempt = (p.exempt_leave_types || []).some((c) => c.trim().toUpperCase() === normType)
+    if (!p.repeats_yearly) {
+      if (p.start_date <= endDate && p.end_date >= startDate) {
+        matches.push({
+          periodId: p.id,
+          name: p.name,
+          occurrenceStart: p.start_date,
+          occurrenceEnd: p.end_date,
+          mode: p.mode,
+          isExempt,
+        })
+      }
+      continue
+    }
+
+    const spanDays = Math.max(0, diffDaysUtc(p.start_date, p.end_date))
+    const m = Number(p.start_date.slice(5, 7))
+    const d = Number(p.start_date.slice(8, 10))
+    for (let yr = startYr; yr <= endYr; yr++) {
+      const clampedDay = clampDayForYearMonth(yr, m, d)
+      const candStart = `${String(yr).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`
+      const candEnd = addDaysUtc(candStart, spanDays)
+      if (candStart <= endDate && candEnd >= startDate) {
+        matches.push({
+          periodId: p.id,
+          name: p.name,
+          occurrenceStart: candStart,
+          occurrenceEnd: candEnd,
+          mode: p.mode,
+          isExempt,
+        })
+      }
+    }
+  }
+  return matches
+}
