@@ -11,6 +11,7 @@ import { Layout } from './components/Layout'
 import { LoginScreen } from './pages/auth/LoginScreen'
 import { ForgotPasswordScreen, RegisterScreen } from './pages/auth/PlaceholderScreens'
 import { ExecutiveDashboard } from './pages/dashboard/ExecutiveDashboard'
+import { MyProfileScreen } from './pages/profile/MyProfileScreen'
 import { LeaveFilingPage } from './pages/leaves/LeaveFilingPage'
 import { ApprovalQueueScreen } from './pages/leaves/ApprovalQueueScreen'
 import { LeaveMonitorHub } from './pages/admin/LeaveMonitorHub'
@@ -151,6 +152,16 @@ export function App() {
                   element={
                     <ProtectedRoute requiredRoute="/reports/audit-logs">
                       <AuditLogsScreen />
+                    </ProtectedRoute>
+                  }
+                />
+
+                {/* My Profile - All approved users */}
+                <Route
+                  path="/profile"
+                  element={
+                    <ProtectedRoute requiredRoute="/profile">
+                      <MyProfileScreen />
                     </ProtectedRoute>
                   }
                 />
