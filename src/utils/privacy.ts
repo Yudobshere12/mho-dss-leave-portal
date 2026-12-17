@@ -32,3 +32,36 @@ export function formatProtectedSalary(
     maximumFractionDigits: 2,
   })}`
 }
+
+export const SENSITIVE_PII_FIELDS = [
+  'monthly_salary',
+  'contact_number',
+  'email',
+  'license_number',
+  'home_address',
+  'date_of_birth',
+] as const
+
+/** Return true only when caller is the record owner or MHO_ADMIN / MHO_HEAD. */
+export function canViewRawConfidentialData(
+  viewerRole: string | null | undefined,
+  viewerId?: string | null,
+  ownerId?: string | null
+): boolean {
+  if (viewerRole === 'MHO_ADMIN' || viewerRole === 'MHO_HEAD') return true
+  return Boolean(viewerId && ownerId && viewerId === ownerId)
+}
+
+/** Defensively redact sensitive PII keys from audit payload snapshots or logs. */
+export function redactSensitiveRecord<T extends Record<string, unknown> | null | undefined>(
+  record: T
+): T {
+  if (!record || typeof record !== 'object') return record
+  const clone: Record<string, unknown> = { ...record }
+  for (const key of SENSITIVE_PII_FIELDS) {
+    if (key in clone && clone[key] !== null && clone[key] !== undefined) {
+      clone[key] = '[REDACTED]'
+    }
+  }
+  return clone as T
+}
